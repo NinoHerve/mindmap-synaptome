@@ -7,5 +7,22 @@ from .info import STUDY_STATUSES, Person, StudyInfo
 from .protocol import Arm, Protocol
 from .study import Study
 from .units import Level, UnitHierarchy
+from .variables import DTYPES, KINDS, ORIGINS, SCALES, Dim, Variable, VariableDictionary
 
-__all__ = ["STUDY_STATUSES", "Arm", "Level", "Person", "Protocol", "Study", "StudyInfo", "UnitHierarchy"]
+__all__ = [
+    "DTYPES",
+    "KINDS",
+    "ORIGINS",
+    "SCALES",
+    "STUDY_STATUSES",
+    "Arm",
+    "Dim",
+    "Level",
+    "Person",
+    "Protocol",
+    "Study",
+    "StudyInfo",
+    "UnitHierarchy",
+    "Variable",
+    "VariableDictionary",
+]

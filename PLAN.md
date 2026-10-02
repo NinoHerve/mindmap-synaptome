@@ -61,11 +61,12 @@ Rule for every step: tests with it, `pytest` + `ruff` green before moving on.
 - [x] `units.set(level, df)`: ids + parent ids (remaining columns become scalar variables in step 5)
 - [x] Path resolution between levels (exactly one path → resolved, several → error naming them)
 
-### 4. Variables (data dictionary)
-- [ ] `Dim` and `Variable` (all fields of DESIGN §3.4), `VariableDictionary`
-- [ ] Inference from first values (dtype, dims, level), shown to the user
-- [ ] Strict validation of every later value (unknown unit, wrong level, missing/extra dim, dtype,
-      category, range), with errors naming the problem
+### 4. Variables (data dictionary) — done
+- [x] `Dim` and `Variable` (all fields of DESIGN §3.4, `allowed` split into `categories` + `range`),
+      `VariableDictionary` (checks levels exist; no name clashes between levels, variables and dimensions)
+- [x] Inference from first values (dtype; scale only when unambiguous), marked `inferred`
+- [x] Strict validation of values (dtype, category, range) and of dimensions, errors naming the problem
+      (unknown units and showing inferred definitions happen in `study.add`, step 5)
 
 ### 5. Values
 - [ ] `study.add(name, data, ...)`: long DataFrame input (unit id columns, dim columns, value column) and

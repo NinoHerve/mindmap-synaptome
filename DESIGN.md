@@ -97,7 +97,8 @@ All optional, mostly descriptive:
 | `dtype` | `float`, `int`, `bool`, `category`, `string`, `datetime` | `float` |
 | `scale` | `nominal`, `ordinal`, `interval`, `ratio` | `ratio` |
 | `unit` | measurement unit | `"kg"` |
-| `allowed` | categories, or a `(min, max)` range | `(20, 300)` |
+| `categories` | allowed values (category / string / int); for ordinal variables their order is the ranking | `("low", "mid", "high")` |
+| `range` | allowed `(min, max)` for numeric / datetime, inclusive, either bound optional | `(20, 300)` |
 | `dims` | the variable's **shape**: named dimensions, each with optional unit/description | `(Dim("time", unit="week"),)` |
 | `kind` | `measured` or `manipulated` | `measured` |
 | `instrument` | how it was obtained | `"scale Seca 874"` |
@@ -221,7 +222,7 @@ study.compare("weight", by="group")          # records an exploratory Analysis +
 study.units.add_level("subject")
 study.units.set("subject", subjects_df)      # ids + group/age/sex as subject-level variables
 study.variables.define("weight", level="subject", dims=["time"], unit="kg", scale="ratio",
-                       allowed=(20, 300), kind="measured")
+                       range=(20, 300), kind="measured")
 study.add("weight", df)                      # strictly validated
 
 # Level 2 -- full protocol, reproducible

@@ -9,6 +9,7 @@ from typing import Any
 from .info import StudyInfo
 from .protocol import Protocol
 from .units import UnitHierarchy
+from .variables import VariableDictionary
 
 __all__ = ["Study"]
 
@@ -17,8 +18,8 @@ class Study:
     """
     Everything about one study that does not depend on the questions asked of
     it: identity and context (`info`), the plan (`protocol`), the units and
-    their hierarchy (`units`), and -- in later steps -- the variable
-    dictionary, the values, attachments, and the analyses run on it.
+    their hierarchy (`units`), the data dictionary (`variables`), and -- in
+    later steps -- the values, attachments, and the analyses run on it.
 
     Parameters
     ----------
@@ -39,6 +40,8 @@ class Study:
         self.info = StudyInfo(title=title, **info)
         self.protocol = Protocol()
         self.units = UnitHierarchy()
+        self.variables = VariableDictionary(self.units)
+        self.units._name_check = self.variables.check_level_name
 
     @property
     def title(self) -> str:

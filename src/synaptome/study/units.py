@@ -14,7 +14,7 @@ ids of all its ancestors, so ids may repeat under different parents (trial
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 
@@ -97,6 +97,8 @@ class UnitHierarchy:
     def __init__(self) -> None:
         self._levels: dict[str, Level] = {}
         self._tables: dict[str, pd.DataFrame] = {}
+        # Set by the owning Study: raises if a new level name clashes with a variable or dimension.
+        self._name_check: Callable[[str], None] | None = None
 
     # ------------------------------------------------------------------
     # Levels.
@@ -125,6 +127,8 @@ class UnitHierarchy:
                 raise ValueError(f"Making {p!r} a parent of {name!r} would create a cycle.")
 
         existing = self._levels.get(name)
+        if existing is None and self._name_check is not None:
+            self._name_check(name)
         if existing is None:
             level = Level(name, tuple(dict.fromkeys(parents)), description)
             self._tables[name] = self._empty_table(level)
