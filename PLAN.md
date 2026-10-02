@@ -36,13 +36,15 @@ synaptome/
 │   ├── _entry.py               # Entry dataclass, coord validation, entry -> long frame
 │   ├── _utils.py               # json_safe, freeze_filters, is_arraylike
 │   ├── io/
-│   │   ├── __init__.py         # save, load, peek, to_archive, from_archive
-│   │   ├── _atomic.py          # atomic_replace, read_npz_fast
-│   │   └── _format.py          # FORMAT_VERSION, writer/reader, migrations
+│   │   ├── __init__.py         # save, load, peek
+│   │   ├── _atomic.py          # atomic_replace
+│   │   ├── _parquet.py         # metric <-> Parquet tables (pyarrow)
+│   │   └── _format.py          # FORMAT_VERSION, manifest, folder/.syn reader-writer, migrations
 │   ├── stats/
 │   │   ├── __init__.py         # public functional API (usable without a Study)
-│   │   ├── effect_sizes.py     # cohens_d/dz, hedges_g, rank_biserial, CLES, kendall_w, eta_sq_p, bootstrap CI
-│   │   ├── tests.py            # paired_test, independent_test, normality, rm_anova, (one-way anova, kruskal)
+│   │   ├── effect_sizes.py     # cohens_d/dz, hedges_g, rank_biserial, cles, kendalls_w, eta/epsilon squared
+│   │   ├── bootstrap.py        # bootstrap_ci (percentile, BCa)
+│   │   ├── hypothesis.py       # StatResult; paired_test, independent_test, normality, omnibus_paired/independent
 │   │   ├── correction.py       # correct_pvalues
 │   │   ├── ess.py              # effective_sample_size
 │   │   ├── cluster.py          # 1-D cluster permutation (own numpy/scipy implementation)
@@ -102,8 +104,8 @@ study.assign(site="Geneva")              # add a constant tag to every entry
 syn.concat([s1, s2], keys=["cohort1", "cohort2"], key_name="cohort")   # optional auto-tag
 
 # persistence
-study.save("results/benchmark")           # folder: meta.json + data.npz + stats/
-study.save("benchmark.syn")               # single-file zip archive for sharing
+study.save("results/benchmark")           # folder: manifest.json + metrics/*.parquet + stats/
+study.save("benchmark.syn")               # same content as one zip file, for sharing
 syn.peek("benchmark.syn"); syn.load("benchmark.syn")
 
 # stats (cached, typed results)
@@ -123,16 +125,17 @@ Rule for `select`/`drop`: filtering works per **entry** when it uses scalar coor
 Each step ships with its own tests. A step is done only when `pytest` and `ruff` pass.
 
 ### Phase 0: scaffolding
-- [x] `pyproject.toml` (hatchling, `requires-python >=3.10`, deps: numpy, pandas, scipy, matplotlib, seaborn; extras `dev=[pytest, pytest-cov, pytest-mpl, ruff, nbmake]`, `docs=[mkdocs-material, mkdocstrings[python], mkdocs-jupyter]`)
+- [x] `pyproject.toml` (hatchling, `requires-python >=3.10`, deps: numpy, pandas, scipy, matplotlib, seaborn (+ pyarrow, added for Phase 5); extras `dev=[pytest, pytest-cov, pytest-mpl, ruff, nbmake]`, `docs=[mkdocs-material, mkdocstrings[python], mkdocs-jupyter]`)
 - [x] `src/synaptome/__init__.py` with `__version__`, LICENSE (MIT), `.gitignore`
 - [x] ruff config, pytest config (`filterwarnings`, `mpl` backend = Agg)
 - [x] GitHub Actions: lint + test matrix (3.10–3.13) + run tutorials with nbmake
 
 ### Phase 1: foundations (no Study yet)
-- [ ] `_utils.py`: `json_safe`, `is_arraylike`, `freeze_filter(s)`, plus their JSON round-trip helpers
-- [ ] `io/_atomic.py`: `atomic_replace`, `read_npz_fast` (keep the O(n) fix and its benchmark note)
-- [ ] `stats/tests.py`, `correction.py`, `ess.py`: write fresh (mindmap as reference only); check the numbers against scipy and hand-computed values in tests
-- [ ] `stats/effect_sizes.py`: standalone functions plus bootstrap CI
+- [x] `_utils.py`: `json_safe`, `is_arraylike`, `freeze_filter(s)`, plus their JSON round-trip helpers
+- [x] `io/_atomic.py`: `atomic_replace` (`read_npz_fast` dropped once Parquet replaced npz)
+- [x] `stats/hypothesis.py`, `correction.py`, `ess.py`: write fresh (mindmap as reference only); check the numbers against scipy and hand-computed values in tests
+- [x] `stats/effect_sizes.py` + `stats/bootstrap.py`: standalone functions plus bootstrap CI
+- [x] Independent omnibus tests (`kruskal`, one-way `anova`), Welch t-test, Holm correction, `alternative=` on two-sample tests
 
 ### Phase 2: toy data (needed by every later test and tutorial)
 - [ ] `datasets.make_paired_groups(n_subjects, groups, effects, seed)`: scalar metric, matched subjects, planted effects
@@ -154,16 +157,41 @@ Each step ships with its own tests. A step is done only when `pytest` and `ruff`
 - [ ] Every change that alters entries clears the stats cache (test this)
 
 ### Phase 5: persistence and sharing
-- [ ] Folder format v1: `meta.json` (+ `format_version`, `synaptome_version`, `created_at`, provenance), `data.npz`, `stats/`
-- [ ] Single-file `.syn` archive (zip of the folder); `save`/`load`/`peek` accept both
-- [ ] `overwrite` protection, write `meta.json` last (crash safety)
-- [ ] Round-trip tests: dtypes, NaNs, string/bool/int coords, 2-D entries, empty study, unicode metric names
+Storage is Parquet (pyarrow), so saved studies open directly in pandas, polars, R (`arrow`), MATLAB
+(`parquetread`), DuckDB, etc. Each metric gets its own table, because metrics have different sizes and
+coords (a metric along time points, another along subjects), and a coord name may even have different
+types in different metrics.
+
+```
+benchmark/                         (or benchmark.syn = the same tree in one zip, members stored uncompressed)
+├── manifest.json                  # format_version, synaptome_version, created_at, name, metadata,
+│                                  # metrics: {name: {file, n_entries, n_rows, coords: {name: dtype}}}
+├── metrics/
+│   ├── accuracy.parquet           # long table: entry, [rep], value, <coord columns>; study + metric
+│   └── amplitude.parquet          #   info also in the Parquet key-value metadata (self-describing alone)
+└── stats/<id>/identity.json + table.parquet
+```
+
+- [ ] `io/_parquet.py`: metric -> one long Arrow table (`entry` id, `rep` for 2-D entries, `value`, one column
+      per coord; scalar tags are dictionary-encoded so repeating them per row costs ~nothing) and back.
+      Exact round-trip of each entry (shape + which coords were scalar / point-wise / rep-wise) via a small
+      per-entry layout stored in the file's metadata
+- [ ] Metric file names: slugified metric name (+ suffix on collision); the real name lives in the manifest
+- [ ] Coord type conflicts *within* one metric (e.g. `subject` int in one entry, str in another): clear error
+      at save, naming the metric, coord and entries involved
+- [ ] `manifest.json` with `format_version`, `synaptome_version`, `created_at`, provenance (python/numpy/pandas/pyarrow versions)
+- [ ] `save(path)`: folder, or `.syn` single zip file chosen by suffix; `load`/`peek` accept both;
+      `load(path, metrics=[...])` reads only the requested metric tables; `peek` reads only the manifest
+- [ ] `overwrite` protection; write to a temp location and swap in atomically (manifest written last)
+- [ ] Round-trip tests: dtypes, NaNs, string/bool/int/datetime coords, 2-D entries, metrics with different
+      coords and sizes, empty study, unicode metric names; and a test that a saved metric opens with plain
+      `pandas.read_parquet` with the expected columns
 
 ### Phase 6: statistics layer
 - [ ] `results/base.py`: `BaseResult` with a `KIND` registry, generic `save`/`load`, `identity`, `cache_key()`, `to_frame()`
 - [ ] Port `PairwiseResult`, `NormalityResult`, `AnovaResult` onto it
 - [ ] `stats/accessor.py`: port `StatAccessor` (wilcoxon, paired_ttest, ttest_ess, ttest, mannwhitneyu, normality_test, anova, paired_differences, build_comparisons, cache listing/clearing)
-- [ ] New: `effect_size(...)` accessor method; independent omnibus (`one-way anova`, `kruskal`)
+- [ ] New: `effect_size(...)` accessor method (with bootstrap CI); expose independent omnibus (`omnibus_independent`) through the accessor
 - [ ] Persist and restore the cache using `result.cache_key()` (replaces the `if kind ==` chain)
 - [ ] Tests: planted effects are found, null data stays non-significant at roughly the alpha rate, cache hit/miss behavior, merge/correct don't mutate inputs
 
@@ -189,7 +217,7 @@ Each step ships with its own tests. A step is done only when `pytest` and `ruff`
 
 ## 5. Decisions
 1. **Main class name**: `Study`. No `MetricSuite` alias.
-2. **Cluster test**: own implementation. Only basic libraries (numpy, pandas, scipy, matplotlib, seaborn); no mne.
-3. **Archive format**: zip of the save folder (`.syn`).
+2. **Cluster test**: own implementation. Only basic libraries (numpy, pandas, scipy, matplotlib, seaborn, pyarrow); no mne.
+3. **Storage format**: Parquet, one table per metric, + `manifest.json`; as a folder or zipped into one `.syn` file. Chosen over a custom npz layout because anyone can read it without synaptome.
 4. **Plotting**: matplotlib/seaborn, focused on statistical plots. Anything else is deferred.
 5. **Independence**: no link to mindmap (no dependency, no importer, no migration step).
