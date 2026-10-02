@@ -9,8 +9,8 @@ def test_study_holds_info_protocol_and_units():
     assert [a.name for a in study.protocol.arms] == ["placebo", "drug"]
     study.units.define("subject")
     study.units.add_units("subject", ["s1", "s2"])
-    assert repr(study) == "Study('Weight trial', ongoing; levels: subject(2))"
+    assert repr(study) == "Study('Weight trial', ongoing; levels: subject(2); variables: 0)"
 
 
 def test_empty_study_repr():
-    assert repr(syn.Study()) == "Study('Untitled study'; levels: none)"
+    assert repr(syn.Study()) == "Study('Untitled study'; levels: none; variables: 0)"

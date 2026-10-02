@@ -84,8 +84,8 @@ All optional, mostly descriptive:
   under different parents) and which are grouped. Fully crossed random factors need mixed models
   (deferred); until then an analysis aggregates to one side (by-subject or by-stimulus analysis).
 - Unit *attributes* (age, sex, group) are **not** a separate concept: they are scalar variables attached to
-  that level (3.4). `study.units.set("subject", df)` is sugar for "add these ids, define one variable per
-  column at level `subject`, store the values".
+  that level (3.4). `study.add_units("subject", df)` adds the ids and stores every other column as a
+  scalar variable at level `subject`.
 
 ### 3.4 Variables (data dictionary)
 
@@ -215,12 +215,11 @@ import synaptome as syn
 
 # Level 0 -- explore
 study = syn.Study("Weight trial")
-study.add("weight", df)                      # columns: subject, time, weight -> definition inferred and shown
+study.add("weight", df, level="subject")     # columns: subject, time, weight -> definition inferred and shown
 study.compare("weight", by="group")          # records an exploratory Analysis + its Result
 
 # Level 1 -- structure and validation
-study.units.add_level("subject")
-study.units.set("subject", subjects_df)      # ids + group/age/sex as subject-level variables
+study.add_units("subject", subjects_df)      # ids + group/age/sex as subject-level variables
 study.variables.define("weight", level="subject", dims=["time"], unit="kg", scale="ratio",
                        range=(20, 300), kind="measured")
 study.add("weight", df)                      # strictly validated

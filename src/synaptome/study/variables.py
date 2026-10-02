@@ -429,6 +429,9 @@ class VariableDictionary:
     def __init__(self, units) -> None:
         self._units = units
         self._variables: dict[str, Variable] = {}
+        # Set by the owning Study: checks a new or changed definition against values already stored.
+        self._on_change: Callable[[Variable], None] | None = None
+        self._on_remove: Callable[[str], None] | None = None
 
     # -- mapping interface ---------------------------------------------------
 
@@ -466,6 +469,8 @@ class VariableDictionary:
         if variable.name in self._variables and not replace_existing:
             raise ValueError(f"Variable {variable.name!r} is already defined. Use `update` to change it.")
         self._check_against_study(variable)
+        if self._on_change is not None:
+            self._on_change(variable)
         self._variables[variable.name] = variable
         return variable
 
@@ -479,8 +484,11 @@ class VariableDictionary:
         return self.add(updated, replace_existing=True)
 
     def remove(self, name: str) -> None:
+        """Removes a definition, and its values if the dictionary belongs to a study."""
         self[name]
         del self._variables[name]
+        if self._on_remove is not None:
+            self._on_remove(name)
 
     def _check_against_study(self, variable: Variable) -> None:
         if variable.level not in self._units:

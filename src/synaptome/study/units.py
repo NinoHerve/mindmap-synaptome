@@ -455,6 +455,43 @@ class UnitHierarchy:
         pairs = pairs.rename(columns={"_at": "target"}).drop_duplicates()
         return pairs.astype("int64").sort_values(["source", "target"]).reset_index(drop=True)
 
+    def keep_units(self, masks: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+        """
+        Keeps only some units, in place. A unit is removed when its mask entry is False or when any of its
+        parents is removed; levels without a mask keep every unit whose parents are kept.
+
+        Returns
+        -------
+        dict[str, np.ndarray]
+            Per level, the new internal index of every old unit (-1 when removed), to remap stored values.
+        """
+        remaps: dict[str, np.ndarray] = {}
+        for name in self._topological_order():
+            table = self._tables[name]
+            keep = (
+                np.ones(len(table), dtype=bool) if name not in masks else np.asarray(masks[name], dtype=bool)
+            )
+            if keep.shape != (len(table),):
+                raise ValueError(f"Mask for {name!r} has {keep.size} entries for {len(table)} units.")
+            for p in self._levels[name].parents:
+                links = table[_PARENT_PREFIX + p].to_numpy(dtype=np.int64)
+                keep &= remaps[p][links] >= 0
+            new_index = np.full(len(table), -1, dtype=np.int64)
+            new_index[keep] = np.arange(int(keep.sum()))
+            new_table = table[keep].reset_index(drop=True)
+            for p in self._levels[name].parents:
+                col = _PARENT_PREFIX + p
+                new_table[col] = remaps[p][new_table[col].to_numpy(dtype=np.int64)]
+            self._tables[name] = new_table
+            remaps[name] = new_index
+        return remaps
+
+    def _snapshot(self) -> tuple[dict, dict]:
+        return dict(self._levels), dict(self._tables)
+
+    def _restore(self, snapshot: tuple[dict, dict]) -> None:
+        self._levels, self._tables = dict(snapshot[0]), dict(snapshot[1])
+
     # ------------------------------------------------------------------
     # Display / serialization.
     # ------------------------------------------------------------------

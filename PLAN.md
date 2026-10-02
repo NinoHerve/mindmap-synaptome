@@ -58,7 +58,7 @@ Rule for every step: tests with it, `pytest` + `ruff` green before moving on.
 - [x] Shorthand parser: `"site > subject > session"`, `"trial < subject * stimulus"`
 - [x] Unit id tables: ids as given, may repeat under different parents; internal unique key from the
       parent path; lookups both ways (unit → parents / ancestors, parent → children)
-- [x] `units.set(level, df)`: ids + parent ids (remaining columns become scalar variables in step 5)
+- [x] `units.add_units(level, df)`: ids + parent ids (attribute columns: `study.add_units`, step 5)
 - [x] Path resolution between levels (exactly one path → resolved, several → error naming them)
 
 ### 4. Variables (data dictionary) — done
@@ -68,15 +68,19 @@ Rule for every step: tests with it, `pytest` + `ruff` green before moving on.
 - [x] Strict validation of values (dtype, category, range) and of dimensions, errors naming the problem
       (unknown units and showing inferred definitions happen in `study.add`, step 5)
 
-### 5. Values
-- [ ] `study.add(name, data, ...)`: long DataFrame input (unit id columns, dim columns, value column) and
-      array input for one unit (`study.add("erp", arr, subject="s01", trial=3, time=t)`)
-- [ ] `units.set(level, df)` extra columns stored as scalar variables at that level
-- [ ] Explicit missing values; replace requires `overwrite=True`; `added_at` per variable
-- [ ] Views: `to_df(variable, with_=[...])` joining variables from ancestor levels; `table(level, variables,
-      reduce=...)` wide, one row per unit; `describe()` (hierarchy, dictionary, counts, missingness)
-- [ ] Manipulation: `select` / `drop` (variables, units, coordinate ranges), `copy`, `rename`, `concat`
-      (studies with compatible dictionaries)
+### 5. Values — done
+- [x] `study.add(name, data, ...)`: long DataFrame input (unit id columns, dim columns, value column) and
+      array input for one unit (`study.add("erp", arr, subject="s01", trial=3, time=t)`); definitions
+      inferred on first values with one `InferenceNotice`; strict validation afterwards; rolled back on error
+- [x] `study.add_units(level, df)`: ids + parent ids; extra columns stored as scalar variables at that level
+- [x] Units created by the first data of a level; afterwards unknown ids raise (`create_units=True` to allow)
+- [x] Explicit missing values; replace requires `overwrite=True`; `added_at` per variable; definition
+      changes re-checked against stored values
+- [x] Views: `to_df(variable, with_=[...] | True)` joining variables from the same level or above;
+      `table(level)` wide, one row per unit (scalar variables); `describe()`
+- [x] Manipulation (each returns a new study): `select` / `drop` (variables, units, `where`, coordinates),
+      `copy`, `rename` (variables, dimensions), `syn.concat` (compatible studies)
+- [ ] Moved to step 8: `table(..., reduce=...)` for array variables and variables below the level
 
 ### 6. Storage: `.syn`
 - [ ] Writer/reader for the layout in DESIGN §4 (manifest, study.json, units/*.parquet,
