@@ -1,6 +1,6 @@
 # synaptome — design
 
-Status: draft for discussion. Based on the study model in `numerical-brain/notes/Study.md`.
+Status: agreed baseline (2026-10-02). Based on the study model in `numerical-brain/notes/Study.md`.
 
 ## 1. Purpose and scope
 
@@ -279,20 +279,19 @@ subjects.
 - Crossed designs: levels may have several parents; symbolic shorthand `"trial < subject * stimulus"`.
 - Repetitions to average (trials, seeds, folds): unit levels; `reduce` collapses them.
 - Results: latest only; version history is left to git.
-- Pre-specified analyses: not locked; specification time vs data time is recorded and reported.
+- Pre-specified analyses: not locked for now; specification time vs data time is recorded and reported.
+  An optional lock is on the deferred list.
 - Custom analysis methods: later, optional.
 - Figures: not stored for now.
-
-## 7b. Open questions
-1. In the crossed example, an analysis needs `condition` (a stimulus variable) per subject. Should the
-   package derive "which conditions did each subject see" automatically through the trials, or require the
-   user to state the path?
-2. Unit ids: unique within a level (`"s01"`, `"t001"`), or allowed to repeat under different parents
-   (trial `1` of every subject) and made unique internally by combining with the parent id? The second is
-   how data usually arrive.
+- Variables reached through the hierarchy (a stimulus variable needed per subject in a crossed design) are
+  resolved automatically when exactly one path exists; several paths raise and ask the user to choose.
+- Unit ids may repeat under different parents (trial `1` of every subject); they are made unique
+  internally by combining them with their parent ids, and stored as given.
 
 ## 8. Deferred (keep on the list, optional)
 - storing rendered figures in results;
+- optional lock on pre-specified analyses once results exist (edits then require an explicit unlock that
+  is recorded);
 - custom analysis methods by importable dotted path, or registered by name;
 - dedicated measurement kinds: matrices (pairwise), predictions (y_true / y_pred), events;
 - mixed models (statsmodels as an optional extra);

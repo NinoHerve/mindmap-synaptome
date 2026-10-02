@@ -1,0 +1,16 @@
+import synaptome as syn
+
+
+def test_study_holds_info_protocol_and_units():
+    study = syn.Study("Weight trial", status="ongoing", license="CC-BY-4.0")
+    assert study.title == "Weight trial"
+    assert study.info.license == "CC-BY-4.0"
+    study.protocol.update(arms=["placebo", "drug"])
+    assert [a.name for a in study.protocol.arms] == ["placebo", "drug"]
+    study.units.define("subject")
+    study.units.add_units("subject", ["s1", "s2"])
+    assert repr(study) == "Study('Weight trial', ongoing; levels: subject(2))"
+
+
+def test_empty_study_repr():
+    assert repr(syn.Study()) == "Study('Untitled study'; levels: none)"
