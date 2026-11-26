@@ -101,9 +101,9 @@ Study
 | `level` | unit level it attaches to | `"subject"` |
 | `dtype` | `float`, `int`, `bool`, `category`, `string`, `datetime` | `float` |
 | `scale` | `nominal`, `ordinal`, `interval`, `ratio` | `ratio` |
-| `unit` | measurement unit | `"kg"` |
+| `measurement_unit` | unit of measurement (not to be confused with statistical units) | `"kg"` |
 | `categories`, `range` | allowed values; ordered categories rank an ordinal variable | `(20, 300)` |
-| `dims` | the variable's shape: named dimensions | `(Dim("time", unit="week"),)` |
+| `dims` | the variable's shape: named dimensions | `(Dim("time", measurement_unit="week"),)` |
 | `kind`, `instrument`, `origin`, `provenance` | how it was obtained | `measured`, `{"pipeline": ...}` |
 | `replicates_of` | for a variable of resampled draws: the variable it replicates (§7.3) | `"accuracy"` |
 
@@ -350,7 +350,7 @@ q.test("mannwhitneyu")
 
 # Level 1 -- structure and validation
 study.add_units("subject", subjects_df)                    # ids + group/age/sex as subject variables
-study.variables.define("weight", level="subject", dims=["time"], unit="kg", scale="ratio", range=(20, 300))
+study.variables.define("weight", level="subject", dims=["time"], measurement_unit="kg", scale="ratio", range=(20, 300))
 
 # Level 2 -- pre-specified, reproducible
 q = study.compare("weight", by="group", reduce={"time": "slope"},
@@ -429,6 +429,9 @@ study.plot.comparison(r, annotate=("stars", "effect"))
   can't be removed (or its level / dimensions changed) while replicates point at it; `rename` follows links;
   `load(variables=...)` adds the replicated variable. `.syn` `FORMAT_VERSION` stays 1 (unreleased; new keys
   default when absent).
+- *(2026-11-26)* "Unit" means a statistical unit only (`study.units`, a question's `unit`). The unit of
+  measurement of a variable or dimension is `measurement_unit`; definitions saved with the former key `unit`
+  still load, and `define` / `update` with `unit=` raise pointing to the new name.
 
 ## 15. Deferred (optional)
 - `Associate` questions: correlation and OLS (dummy coding, standardized betas);

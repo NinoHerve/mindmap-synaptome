@@ -175,7 +175,8 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
 ## 7. Glossary
 
 - **Level**: a kind of unit (`subject`, `session`, `trial`). Levels form a DAG through their parents.
-- **Unit**: one member of a level, with an id and links to its parents.
+- **Unit**: one member of a level, with an id and links to its parents. Always a statistical unit; the unit of
+  measurement of a variable or dimension is its `measurement_unit` (`"kg"`, `"ms"`).
 - **Variable**: a defined quantity attached to one level, with a dtype, a scale and optional dimensions.
 - **Dimension (`Dim`)**: an ordered or within-unit axis of a variable (time, channel, condition). It is
   not a unit level.
@@ -209,6 +210,6 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
 - project_type: library
 - sections: [big-picture, components, main-flow, data-model, where-to-change, decisions, glossary, testing, further-reading]
 - last_commit: d0bdf4845a59008cad8a2159f01a8c73ce90d4bc
-- last_updated: 2026-11-01
-- project_notes: Written against the working tree (steps 6–8 uncommitted). Questions, estimates, tests, results and plots exist only in DESIGN.md and as placeholder packages; describe them here once they are in code.
+- last_updated: 2026-11-26
+- project_notes: Questions, estimates, tests, results and plots exist only in DESIGN.md and as placeholder packages; describe them here once they are in code.
 </details>

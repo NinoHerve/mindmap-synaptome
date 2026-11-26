@@ -201,7 +201,7 @@ def test_array_input_errors(study):
 
 
 def test_changing_definitions_is_checked_against_values(study):
-    study.variables.update("weight", range=(0, 500), unit="kg")
+    study.variables.update("weight", range=(0, 500), measurement_unit="kg")
     with pytest.raises(ValueError, match="outside range"):
         study.variables.update("weight", range=(0, 75))
     with pytest.raises(ValueError, match="dimensions"):
@@ -357,7 +357,7 @@ def test_concat(study):
 
 def test_concat_rejects_incompatible_definitions(study):
     other = study.copy()
-    other.variables.update("weight", unit="lb")
+    other.variables.update("weight", measurement_unit="lb")
     with pytest.raises(ValueError, match="defined differently"):
         syn.concat([study.select(units={"subject": "s1"}), other.select(units={"subject": "s2"})])
 

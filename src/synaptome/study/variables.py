@@ -62,8 +62,8 @@ class Dim:
     Attributes
     ----------
     name: str
-    unit: str | None
-        Unit of the coordinates (`"ms"`, `"Hz"`).
+    measurement_unit: str | None
+        Measurement unit of the coordinates (`"ms"`, `"Hz"`).
     description: str
     kind: str | None
         None for an ordinary axis; `"replicate"` for the draw number of upstream bootstrap draws, or
@@ -72,7 +72,7 @@ class Dim:
     """
 
     name: str
-    unit: str | None = None
+    measurement_unit: str | None = None
     description: str = ""
     kind: str | None = None
 
@@ -87,11 +87,16 @@ class Dim:
         if isinstance(value, str):
             return cls(value)
         if isinstance(value, Mapping):
-            return cls(**value)
+            return cls(**_legacy_unit_key(value))
         raise TypeError(f"Cannot interpret {value!r} as a dimension (expected a name, a dict or a Dim).")
 
     def to_dict(self) -> dict:
-        return {"name": self.name, "unit": self.unit, "description": self.description, "kind": self.kind}
+        return {
+            "name": self.name,
+            "measurement_unit": self.measurement_unit,
+            "description": self.description,
+            "kind": self.kind,
+        }
 
 
 @dataclass(frozen=True)
@@ -111,8 +116,9 @@ class Variable:
     description: str
     scale: str | None
         `"nominal"`, `"ordinal"`, `"interval"` or `"ratio"`; must suit `dtype`.
-    unit: str | None
-        Measurement unit (`"kg"`, `"ms"`).
+    measurement_unit: str | None
+        Measurement unit of the values (`"kg"`, `"ms"`). Not to be confused with the statistical units of
+        `study.units`.
     categories: tuple | None
         Allowed values for `category`, `string` and `int` variables. For an ordinal variable, their order
         is the ranking.
@@ -141,7 +147,7 @@ class Variable:
     dims: tuple[Dim, ...] = ()
     description: str = ""
     scale: str | None = None
-    unit: str | None = None
+    measurement_unit: str | None = None
     categories: tuple | None = None
     range: tuple | None = None
     kind: str | None = None
@@ -328,7 +334,7 @@ class Variable:
 
     @classmethod
     def from_dict(cls, data: Mapping) -> Variable:
-        data = dict(data)
+        data = _legacy_unit_key(data)
         data["dims"] = tuple(Dim.coerce(d) for d in data.get("dims", ()))
         for key in ("categories", "range"):
             if data.get(key) is not None:
@@ -337,8 +343,27 @@ class Variable:
 
     def __str__(self) -> str:
         shape = f"[{', '.join(self.dim_names)}]" if self.dims else ""
-        unit = f" ({self.unit})" if self.unit else ""
+        unit = f" ({self.measurement_unit})" if self.measurement_unit else ""
         return f"{self.name}{shape}: {self.dtype}{unit} @ {self.level}"
+
+
+def _legacy_unit_key(data: Mapping) -> dict:
+    """Reads the key `unit`, written before 2026-11-26, as `measurement_unit`."""
+    data = dict(data)
+    if "unit" in data:
+        if "measurement_unit" in data:
+            raise ValueError("Give `measurement_unit` only; `unit` is its former name.")
+        data["measurement_unit"] = data.pop("unit")
+    return data
+
+
+def _check_field_names(given: Mapping) -> None:
+    """Raises on names that are not editable `Variable` fields, pointing `unit` to `measurement_unit`."""
+    known = {f.name for f in fields(Variable)} - {"name", "inferred"}
+    unknown = sorted(set(given) - known)
+    if unknown:
+        hint = " The measurement unit is `measurement_unit`." if "unit" in unknown else ""
+        raise TypeError(f"Unknown Variable field(s) {unknown}.{hint}")
 
 
 # ---------------------------------------------------------------------------
@@ -532,6 +557,7 @@ class VariableDictionary:
         self, name: str, level: str, dtype: str = "float", dims: Sequence = (), **fields: Any
     ) -> Variable:
         """Defines a new variable (see `Variable` for the fields). Raises if the name is already defined."""
+        _check_field_names(fields)
         return self.add(Variable(name=name, level=level, dtype=dtype, dims=dims, **fields))
 
     def add(self, variable: Variable, replace_existing: bool = False) -> Variable:
@@ -548,10 +574,7 @@ class VariableDictionary:
         Changes fields of an existing definition (it is no longer marked as inferred). Replicate variables
         of `name` must still fit the new level and dimensions.
         """
-        known = {f.name for f in fields(Variable)} - {"name", "inferred"}
-        unknown = sorted(set(changes) - known)
-        if unknown:
-            raise TypeError(f"Unknown Variable field(s) {unknown}.")
+        _check_field_names(changes)
         updated = replace(self[name], **changes, inferred=False)
         for dependent in self.replicates(name):
             _check_replicate(dependent, updated)
@@ -619,7 +642,7 @@ class VariableDictionary:
             "level",
             "dtype",
             "dims",
-            "unit",
+            "measurement_unit",
             "scale",
             "kind",
             "origin",

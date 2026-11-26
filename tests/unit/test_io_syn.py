@@ -72,7 +72,7 @@ def study(tmp_path):
     trials["rt"] = [0.31, 0.42, 0.28]
     s.add("rt", trials)
     s.variables.update(
-        "rt", unit="s", description="Reaction time", provenance={"pipeline": "psychopy", "v": 3}
+        "rt", measurement_unit="s", description="Reaction time", provenance={"pipeline": "psychopy", "v": 3}
     )
     s.variables.define("score", level="subject", dims=["item"])  # defined, no values
 
@@ -140,7 +140,7 @@ def test_parquet_files_carry_their_definition(study, tmp_path):
 
     study.save(tmp_path / "s")
     meta = json.loads(pq.read_schema(tmp_path / "s" / "values" / "rt.parquet").metadata[b"synaptome"])
-    assert meta["variable"]["unit"] == "s"
+    assert meta["variable"]["measurement_unit"] == "s"
     assert meta["key_columns"] == ["site", "subject", "session", "stimulus", "trial"]
     units = json.loads(pq.read_schema(tmp_path / "s" / "units" / "trial.parquet").metadata[b"synaptome"])
     assert units["level"]["parents"] == ["session", "stimulus"]

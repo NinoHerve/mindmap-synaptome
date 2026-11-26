@@ -11,7 +11,7 @@ from synaptome.study import Dim, Variable
 
 
 def test_minimal_definition_and_str():
-    v = Variable("weight", level="subject", dims=["time"], unit="kg")
+    v = Variable("weight", level="subject", dims=["time"], measurement_unit="kg")
     assert v.dtype == "float"
     assert v.dims == (Dim("time"),)
     assert v.dim_names == ("time",)
@@ -20,8 +20,8 @@ def test_minimal_definition_and_str():
 
 
 def test_dims_accept_name_dict_dim_or_single():
-    v = Variable("erp", level="trial", dims=[{"name": "time", "unit": "ms"}, Dim("channel")])
-    assert v.dims[0].unit == "ms"
+    v = Variable("erp", level="trial", dims=[{"name": "time", "measurement_unit": "ms"}, Dim("channel")])
+    assert v.dims[0].measurement_unit == "ms"
     assert Variable("x", level="s", dims="time").dim_names == ("time",)
 
 
@@ -73,6 +73,25 @@ def test_round_trip_through_json():
     restored = Variable.from_dict(json.loads(json.dumps(v.to_dict())))
     assert restored == v
     assert restored.range[0] == pd.Timestamp("2026-01-01")
+
+
+def test_legacy_unit_key_is_read_as_measurement_unit():
+    # definitions saved before the rename used the key `unit`
+    old = {"name": "rt", "level": "trial", "unit": "ms", "dims": [{"name": "time", "unit": "s"}]}
+    v = Variable.from_dict(old)
+    assert v.measurement_unit == "ms"
+    assert v.dims[0].measurement_unit == "s"
+    assert "unit" not in v.to_dict()
+    with pytest.raises(ValueError, match="Give `measurement_unit` only"):
+        Variable.from_dict({**old, "measurement_unit": "s"})
+
+
+def test_unit_keyword_points_to_measurement_unit(study):
+    with pytest.raises(TypeError, match=r"Unknown Variable field\(s\) \['unit'\]\. The measurement unit"):
+        study.variables.define("rt", level="trial", unit="ms")
+    study.variables.define("rt", level="trial", measurement_unit="ms")
+    with pytest.raises(TypeError, match="The measurement unit is `measurement_unit`"):
+        study.variables.update("rt", unit="s")
 
 
 # -- Validation ---------------------------------------------------------------------------
@@ -191,7 +210,7 @@ def study():
 
 
 def test_define_update_remove(study):
-    study.variables.define("age", level="subject", dtype="int", unit="years")
+    study.variables.define("age", level="subject", dtype="int", measurement_unit="years")
     assert "age" in study.variables
     assert study.variables.names == ["age"]
     updated = study.variables.update("age", description="Age at inclusion", range=(18, 99))
@@ -234,8 +253,8 @@ def test_new_levels_cannot_reuse_variable_or_dimension_names(study):
 
 
 def test_to_frame_and_list_round_trip(study):
-    study.variables.define("weight", level="subject", dims=["time"], unit="kg", scale="ratio")
-    study.variables.define("rt", level="trial", unit="ms")
+    study.variables.define("weight", level="subject", dims=["time"], measurement_unit="kg", scale="ratio")
+    study.variables.define("rt", level="trial", measurement_unit="ms")
     frame = study.variables.to_frame()
     assert frame["name"].tolist() == ["weight", "rt"]
     assert frame.loc[0, "dims"] == "time"
@@ -248,7 +267,7 @@ def test_to_frame_and_list_round_trip(study):
 
 def test_repr(study):
     assert repr(study.variables) == "VariableDictionary(empty)"
-    study.variables.define("rt", level="trial", unit="ms")
+    study.variables.define("rt", level="trial", measurement_unit="ms")
     assert repr(study.variables) == "VariableDictionary\n  rt: float (ms) @ trial"
 
 
@@ -257,7 +276,7 @@ def test_repr(study):
 
 def test_dim_kind():
     assert Dim("draw", kind="replicate").kind == "replicate"
-    assert Dim.coerce({"name": "time", "unit": "s"}).kind is None  # files written before `kind`
+    assert Dim.coerce({"name": "time", "measurement_unit": "s"}).kind is None  # files written before `kind`
     with pytest.raises(ValueError, match="Unknown dimension kind 'bootstrap'"):
         Dim("draw", kind="bootstrap")
 
@@ -351,7 +370,7 @@ def test_replicated_variable_is_protected(benchmark):
         benchmark.variables.update("accuracy", dims=["method", "snr"])
     with pytest.raises(ValueError, match="is at level 'run', but"):
         benchmark.variables.update("accuracy", level="region")
-    benchmark.variables.update("accuracy", unit="%")  # other fields are free
+    benchmark.variables.update("accuracy", measurement_unit="%")  # other fields are free
     benchmark.variables.remove("accuracy_boot")
     benchmark.variables.remove("accuracy")
 
