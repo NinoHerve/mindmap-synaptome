@@ -1,6 +1,7 @@
 # synaptome — working instructions
 
-synaptome is a Python library (src layout, `src/synaptome/`) that keeps a study's analysis-ready data in
+synaptome is a Python library (src layout, `src/synaptome/`; distributed as `mindmap-synaptome`, imported as
+`synaptome`) that keeps a study's analysis-ready data in
 one object, with questions, tests, estimates and plots on top. Read these before working:
 
 - `DESIGN.md`: the source of truth for the model and API.

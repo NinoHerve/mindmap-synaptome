@@ -5,7 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-The first release (0.1.0) is being prepared.
+The first release (0.1.0) is being prepared. The package is distributed as `mindmap-synaptome` (part of the
+mindmap collection) and imported as `synaptome`; `.syn` and `.synr` files keep their `synaptome` format tags.
 
 ### Added
 

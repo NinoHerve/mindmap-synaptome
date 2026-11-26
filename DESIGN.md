@@ -651,6 +651,11 @@ study.plot.comparison(r, annotate=("stars", "effect"))
   through a `docs/tutorials` symlink; the API reference shows public names only (each package's `__all__`),
   enforced by a test that every public name and method has a docstring. MkDocs is pinned below 2 (which drops
   plugins). ARCHITECTURE, CONTRIBUTING and CHANGELOG are included in the site, DESIGN / PLAN / TODO aren't.
+- *(2026-11-26)* The distribution is named `mindmap-synaptome` (repository `NinoHerve/mindmap-synaptome`), to
+  belong to the mindmap collection; the import name stays `synaptome` (like `scikit-learn` / `sklearn`), and the
+  file-format tags (`"synaptome"` in `.syn` manifests and Parquet metadata, `"synaptome-result"` in `.synr`)
+  are unchanged so existing files stay readable. `mindmap.synaptome` was ruled out: mindmap is a regular
+  package, and two distributions can't share it.
 - *(2026-11-26)* `hypotheses.Test` sets `__test__ = False`, so pytest never collects it from a user's test
   file that imports it.
 

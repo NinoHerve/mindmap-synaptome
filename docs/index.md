@@ -1,4 +1,6 @@
-# synaptome
+# mindmap-synaptome
+
+Part of the mindmap collection: installed as `mindmap-synaptome`, imported as `synaptome`.
 
 Collect, store and share a research study's analysis-ready data as **one object**, and ask it questions:
 tests, estimates and figures that know the study's design.

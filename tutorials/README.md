@@ -1,6 +1,7 @@
 # Tutorials
 
-Jupyter notebooks that teach synaptome step by step, for researchers who know pandas. Read them in order;
+Jupyter notebooks that teach synaptome (the `mindmap-synaptome` package) step by step, for researchers who
+know pandas. Read them in order;
 each one says at the top what you need to know first.
 
 **First time?** [00 · Setup](00_setup.ipynb) shows how to install synaptome and Jupyter with conda, venv
@@ -30,4 +31,4 @@ To check that every notebook runs (as CI does): `pip install -e ".[dev]"`, then 
 | 12 | [Pre-registration](12_preregistration.ipynb) | Questions written before the data, stored in the study; results timed "before data" / "after data" / "not pre-specified"; logged amendments |
 | 13 | [Plotting](13_plotting.ipynb) | Data views (pooled vs one value per unit, lines, ECDF, Bland–Altman, scatter with identity), result views (brackets, differences, forest, normality, omnibus), styles and stable colours |
 
-The same tutorials, executed, are in the [documentation site](https://ninoherve.github.io/synaptome/).
+The same tutorials, executed, are in the [documentation site](https://ninoherve.github.io/mindmap-synaptome/).

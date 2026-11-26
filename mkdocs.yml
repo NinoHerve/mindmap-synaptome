@@ -1,7 +1,8 @@
-site_name: synaptome
+site_name: mindmap-synaptome
+site_url: https://ninoherve.github.io/mindmap-synaptome/
 site_description: Collect, store and share a study's analysis-ready data as one object, with questions, tests, estimates and plots on top.
-repo_url: https://github.com/NinoHerve/synaptome
-repo_name: NinoHerve/synaptome
+repo_url: https://github.com/NinoHerve/mindmap-synaptome
+repo_name: NinoHerve/mindmap-synaptome
 edit_uri: ""
 strict: true
 exclude_docs: |

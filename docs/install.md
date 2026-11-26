@@ -1,17 +1,18 @@
 # Install
 
-synaptome needs Python 3.10 or later. Its dependencies are NumPy, pandas, SciPy, Matplotlib and PyArrow.
+Part of the mindmap collection: installed as `mindmap-synaptome`, imported as `synaptome`.
+It needs Python 3.10 or later. Its dependencies are NumPy, pandas, SciPy, Matplotlib and PyArrow.
 
 === "pip"
 
     ```bash
-    pip install git+https://github.com/NinoHerve/synaptome
+    pip install git+https://github.com/NinoHerve/mindmap-synaptome
     ```
 
 === "uv"
 
     ```bash
-    uv add git+https://github.com/NinoHerve/synaptome
+    uv add git+https://github.com/NinoHerve/mindmap-synaptome
     ```
 
 To run the tutorials, add JupyterLab:
@@ -26,8 +27,8 @@ jupyter lab tutorials/
 ## For development
 
 ```bash
-git clone https://github.com/NinoHerve/synaptome
-cd synaptome
+git clone https://github.com/NinoHerve/mindmap-synaptome
+cd mindmap-synaptome
 uv sync --extra dev            # tests, linting, notebooks
 uv sync --extra dev --extra docs   # and this site (mkdocs serve)
 ```

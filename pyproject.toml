@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "synaptome"
+name = "mindmap-synaptome"
 dynamic = ["version"]
 description = "Collect, store, and share all the metrics from a research study as one portable object."
 readme = "README.md"
@@ -42,7 +42,8 @@ docs = [
 ]
 
 [project.urls]
-Repository = "https://github.com/NinoHerve/synaptome"
+Repository = "https://github.com/NinoHerve/mindmap-synaptome"
+Documentation = "https://ninoherve.github.io/mindmap-synaptome/"
 
 [tool.hatch.version]
 path = "src/synaptome/__init__.py"

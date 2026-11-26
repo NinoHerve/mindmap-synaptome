@@ -1,4 +1,4 @@
-# synaptome
+# mindmap-synaptome
 
 Collect, store and share a research study's analysis-ready data as **one object**, and ask it questions:
 tests, estimates and figures that know the study's design.
@@ -12,8 +12,10 @@ question, settings and a fingerprint of the data they read.
 
 ## Install
 
+Part of the mindmap collection: installed as `mindmap-synaptome`, imported as `synaptome`.
+
 ```bash
-pip install git+https://github.com/NinoHerve/synaptome   # Python 3.10+
+pip install git+https://github.com/NinoHerve/mindmap-synaptome   # Python 3.10+
 ```
 
 ## Quickstart
@@ -53,8 +55,8 @@ study.compare("weight", by="group", reduce={"week": "slope"}).test("welch").plot
 
 ## Learn more
 
-- [Documentation](https://ninoherve.github.io/synaptome/): concepts, tutorials, API reference.
+- [Documentation](https://ninoherve.github.io/mindmap-synaptome/): concepts, tutorials, API reference.
 - [Tutorials](tutorials/README.md): runnable notebooks, from setup to pre-registration and plotting.
 - [Changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md).
 
-synaptome is released under the [MIT license](LICENSE).
+mindmap-synaptome is released under the [MIT license](LICENSE).

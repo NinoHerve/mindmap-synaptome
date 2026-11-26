@@ -1,6 +1,7 @@
 # Architecture — synaptome
 
-> synaptome is a Python library that keeps a research study's analysis-ready data in one portable object: who
+> synaptome (distributed as `mindmap-synaptome`, part of the mindmap collection; imported as `synaptome`) is a
+> Python library that keeps a research study's analysis-ready data in one portable object: who
 > ran it and how (identity, protocol), which units were observed (a hierarchy such as `site > subject > session`),
 > what each variable means (a strict data dictionary), and the values themselves. A `Study` can be saved as an
 > open `.syn` file (Parquet + JSON) and handed to a collaborator. A separate, array-level statistics engine

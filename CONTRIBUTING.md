@@ -1,14 +1,14 @@
 # Contributing
 
-Thank you for helping. synaptome is small and opinionated: read `DESIGN.md` (the model and API), `PLAN.md` (the
+Thank you for helping. mindmap-synaptome (imported as `synaptome`) is small and opinionated: read `DESIGN.md` (the model and API), `PLAN.md` (the
 build order) and `ARCHITECTURE.md` (where things live) before a larger change, and open an issue first to discuss
 it.
 
 ## Setup
 
 ```bash
-git clone https://github.com/NinoHerve/synaptome
-cd synaptome
+git clone https://github.com/NinoHerve/mindmap-synaptome
+cd mindmap-synaptome
 uv sync --extra dev                  # add --extra docs to build the site
 ```
 
