@@ -75,7 +75,7 @@ calls it; `estimates/` and `hypotheses/` call it on a question's data.
 | Estimates | `src/synaptome/estimates/` | `registry.py`: one `Estimator` per estimator (family `group` / `pair` / `omnibus`, designs, scales per design, `min_groups`, binary, engine function, analytic interval, bounded, `flip`); `requirements.py`: checks shared with tests (scale wording, fitting estimators, serial-correlation summary, `assume_independent`); `run.py`: `compute_estimate` checks the estimator against `q.design` (guard rails naming alternatives) and computes rows with analytic / bootstrap / upstream-replicate intervals (optionally returning the draws); `group_samples` builds one sample per group for omnibus statistics | `engine`, `questions` |
 | Tests | `src/synaptome/hypotheses/` | `registry.py`: one `Test` per test (answers, designs, scales, binary, engine call, params, default effect sizes, ordered-unit rule, `offset`, `result` kind, `min_groups`, default correction); `run.py`: `compute_test` checks the test against `q.design` and dispatches on its result kind: per pair on `q.pair_data` (pairwise), once on all groups (omnibus), per pair on curves (cluster), per group or per pair of differences (normality); effect sizes through `compute_estimate`; `correction_columns`, `cluster_correction` | `engine`, `estimates`, `questions` |
 | Results | `src/synaptome/results/` | `base.py`: `Result` (question spec, method, table, extra tables, `data_key`, times, versions), `to_frame` / `to_markdown`, `.synr` save, `load_result`; `estimate.py`: `EstimateResult` with `vs()`, `run_estimate`; `tested.py`: `TestResult`, `RowsResult` (`correct` of one p per row); `pairwise.py`: `PairwiseResult` (`vs`, `differences`, `draws`); `omnibus.py`, `normality.py`; `cluster.py`: `ClusterResult` (`correct(family=)`, `verdict`, `curve`, `null`, `vs`); `describe.py`: `DescribeResult`, `run_describe`; `run.py`: `run_test` (result type from the registry); `correct.py`: `syn.correct` (one family across results); `format.py`: APA p values, estimate cells, Markdown tables and notes for every type; `timing.py`: `timing(question)` (registration vs first data) stamped on every result | `estimates`, `hypotheses`, `io/_atomic` |
-| Plots | `src/synaptome/plot/` | `accessor.py`: `PlotAccessor` (`study.plot`), the data views; `_data.py`: the frame a view draws (`view_frame`: subset, reduce, unit collapse, pooling record), summaries (`ci` through the estimator registry), box statistics, ECDF, Bland–Altman; `_draw.py`: matplotlib renderers, no statistics; `style.py`: font size, stable colours; `figure.py`: `Plot` | `study` (public API), `estimates`, `_utils` |
+| Plots | `src/synaptome/plot/` | `accessor.py`: `PlotAccessor` (`study.plot`), the data views and thin result-view methods, `draw_categorical`; `results.py`: the result views (`comparison`, `differences`, `along`, `estimate` / forest, `normality`, `omnibus`), the stale-result check, `plot_result` (`result.plot()`); `_data.py`: the frame a view draws (`view_frame`: subset, reduce, unit collapse, pooling record), summaries (`ci` through the estimator registry), box statistics, ECDF, Bland–Altman; `_draw.py`: matplotlib renderers, no statistics; `style.py`: font size, stable colours; `figure.py`: `Plot` | `study` (public API), `estimates`, `_utils` |
 | Helpers | `src/synaptome/_utils.py` | JSON-safe conversion, filter freezing/serialization, `match_values` (subset/select matching) | — |
 
 ### Engine files
@@ -200,6 +200,16 @@ larger. Placeholder packages for the later layers (`hypotheses/`, `plot/`, and t
    `style.colors` (position among all levels of the variable).
 4. **`_draw`** renders those numbers only; the view returns a `Plot` with `data`, `points` and `artists`.
 
+### Drawing a result
+
+1. **`r.plot()`** (`results/base.py`) imports `plot/results.plot_result`, which picks the view for the type and
+   draws on `r.question.study`; `study.plot.comparison(r)` etc. draw on that study.
+2. **`_check`** rebuilds the question from `r.question_spec` on the study and compares `data_key`: a mismatch
+   raises (out of date).
+3. The view draws the question's data (`question.data`, `pair_data`, `draws`, `curve`) through the same
+   `_data` / `_draw` helpers as data views, and the result's own numbers (verdicts, effect sizes oriented
+   with `vs()`); brackets, annotations, forest rows and cluster bars are in `Plot.data` / `artists`.
+
 ## 4. Data model
 
 ```mermaid
@@ -279,6 +289,8 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
 - **Add or change a data view** → `plot/accessor.py` (arguments, layout), `plot/_data.py` (numbers),
   `plot/_draw.py` (artists). Keep statistics out of `_draw.py`. Baselines: regenerate with
   `pytest --mpl-generate-path=tests/unit/baseline -k image` and check the images.
+- **Add or change a result view** → `plot/results.py` (and its thin method in `plot/accessor.py`, its
+  `result.plot()` mapping in `_VIEWS`); annotation text in `plot/_data.py` (`annotation_lines`).
 - **Change colours or fonts** → `plot/style.py` (`colors`, `set_style`, `STYLE`).
 - **Change formatted tables** → `results/format.py` (`format_p`, `format_number`, `pretty_pairwise`,
   `pretty_estimate`, the notes); `Result.to_frame` / `to_markdown` in `results/base.py`.
@@ -332,6 +344,8 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
   omnibus test; normality tests are diagnostics, uncorrected by default.
 - **Timing is recorded by synaptome, not declared.** "Before data" compares the protocol's own registration
   time with the first time each variable read got values; amendments are logged and re-timed.
+- **A result is drawn only on its own data.** Result views rebuild the question and refuse a changed
+  `data_key`; they draw the result's verdicts, never re-test.
 - **Figures compute nothing they don't report.** Plain matplotlib (no seaborn); `_data.py` computes every
   number drawn and `Plot.data` returns it. Data views pool and say so; questions guard the statistics.
 - **Corrections make new results.** `result.correct` and `syn.correct([...])` (one family pooled across

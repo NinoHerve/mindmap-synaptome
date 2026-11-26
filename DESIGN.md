@@ -397,6 +397,7 @@ Behaviour:
   n per row; Markdown adds a note on the method (test, sidedness and margin, correction family,
   `assume_independent`). Written by synaptome, with no extra dependency.
 - `repr` shows the question's title, the method and the table.
+- `result.plot(**kws)`: its usual figure (§10), drawn on its question's study; refused when stale.
 
 ## 10. Plots (`plot/`)
 
@@ -415,11 +416,15 @@ unpacks as `fig, ax`, and accepts `ax=`.
   the y = x line. `agreement(var, by, reference)`: pairs matched by unit and remaining coordinates, bias =
   mean difference (competitor − reference), limits = bias ± 1.96 SD. `ecdf(var, per_unit=level)`: one faint
   curve per unit and the median of the units' ECDFs.
-- **Result views**, by result: `comparison` (groups with significance brackets), `differences` (paired
-  differences, or bootstrap draws), `along` (curves with significant clusters), `estimate` (forest plot),
-  `normality`, `omnibus`. They verify the result, then draw `result.question.data`, so the plot shows exactly
-  what was tested. `annotate=("stars", "p", "effect", "n_eff", "winrate", "counts")` picks the text; the
-  center and interval default to the ones matching the test.
+- **Result views**, by result: `comparison` (groups with significance brackets; paired units joined),
+  `differences` (paired differences, bootstrap draws, or difference curves of a cluster test), `along` (curves
+  with a bar per significant cluster), `estimate` (points per group, or a forest of one or several results:
+  one row per result × pair, oriented on the reference), `normality` (density, histogram or Q–Q), `omnibus`
+  (the groups and the verdict). `result.plot()` picks the usual one for its type. They rebuild the result's
+  question on the study and refuse it when its `data_key` changed (no override), then draw
+  `question.data`, so the plot shows exactly what was tested. Brackets follow the result's own `significant`
+  (after its correction). `annotate=("stars", "p", "effect", <effect size>, "n", "n_eff", "counts",
+  "winrate")` picks the text; the center and interval default to the ones matching the test.
 - Style: one font size (`syn.plot.set_style` / `style`) and a stable group → colour mapping across
   figures: a level's colour is its position among all levels of the variable in the study (declared
   categories, else sorted), not among those drawn; `palette`, `labels`, per-layer `*_kws`. Plain
@@ -634,6 +639,13 @@ study.plot.comparison(r, annotate=("stars", "effect"))
   imported lazily, so `import synaptome` doesn't load matplotlib.
 - *(2026-11-26)* Image baselines (pytest-mpl, classic style) for box, ECDF and agreement, compared only with
   `pytest --mpl`; the default run executes the views and checks `Plot.data`.
+- *(2026-11-26)* Step 14b: result views are on `study.plot` and `result.plot()` (which imports `plot/` inside
+  the method, like `study.plot`). A stale result is refused with no override. Forest rows are oriented on
+  the reference (`vs()`) when the question has one; a forest draws one estimator (mixed ones refused); test
+  results draw one of their effect sizes (`effect_size=`, default the first with an interval).
+- *(2026-11-26)* Result figures read the result's own verdict (brackets on `significant`, red normality
+  labels): no plot-time `alpha`. Cluster bars are coloured as the group that is higher in the cluster;
+  independent non-bootstrap results have no `differences` figure.
 - *(2026-11-26)* `hypotheses.Test` sets `__test__ = False`, so pytest never collects it from a user's test
   file that imports it.
 

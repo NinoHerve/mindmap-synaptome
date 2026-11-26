@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 import matplotlib.collections
+import matplotlib.font_manager
 import matplotlib.pyplot as plt
 import matplotlib.text
 import numpy as np
@@ -21,7 +22,7 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 from scipy.stats import gaussian_kde
 
-from .style import FILL_ALPHA, INK, LINE_COLOR, STYLE
+from .style import FILL_ALPHA, INK, LINE_COLOR, STYLE, text_size
 
 __all__ = [
     "KINDS",
@@ -170,6 +171,7 @@ def categorical(
     seed: int = 0,
     center: bool = True,
     interval: bool = True,
+    jitter: float = 0.25,
     box_kws: Mapping | None = None,
     violin_kws: Mapping | None = None,
     bar_kws: Mapping | None = None,
@@ -179,7 +181,8 @@ def categorical(
 ) -> tuple[dict, float, float]:
     """
     One element per cell. `cells`: dicts with `pos`, `width`, `color_key`, `values` (the points), `center`,
-    `low`, `high` (NaN when not drawn) and `box` (box statistics for `kind="box"`). Returns the artists by
+    `low`, `high` (NaN when not drawn) and `box` (box statistics for `kind="box"`). Points are jittered by
+    up to `jitter` of the width (0: on the position, e.g. to join a unit's points). Returns the artists by
     layer and the lowest / highest y drawn.
     """
     if kind not in KINDS:
@@ -246,7 +249,7 @@ def categorical(
             style = {"color": with_alpha(color, alpha), "edgecolor": color, "zorder": 1}
             artists["bars"].append(ax.bar(pos, c["center"], width, **merge(style, bar_kws)))
         if points or kind == "strip":
-            jitter = rng.uniform(-0.25 * width, 0.25 * width, size=len(values))
+            shift = rng.uniform(-jitter * width, jitter * width, size=len(values))
             style = (
                 {
                     "s": 18,
@@ -259,7 +262,7 @@ def categorical(
                 if kind in ("strip", "point")
                 else {"s": 10, "color": ".2", "alpha": 0.45, "linewidths": 0, "zorder": 2.5}
             )
-            artists["points"].append(ax.scatter(pos + jitter, values, **merge(style, points_kws)))
+            artists["points"].append(ax.scatter(pos + shift, values, **merge(style, points_kws)))
         if interval and np.isfinite(c["low"]) and np.isfinite(c["high"]):
             mid = c["center"] if np.isfinite(c["center"]) else (c["low"] + c["high"]) / 2
             style = merge(_INTERVAL_STYLE[kind], {"zorder": 3.5})
@@ -480,4 +483,122 @@ def agreement(
                 style = {"color": color, "linewidth": 1, "linestyle": "--", "zorder": 1}
                 artists["limits"].append(ax.axhline(s[bound], **merge(style, line_kws)))
     artists["zero"] = ax.axhline(0, color=LINE_COLOR, linewidth=0.8, linestyle=":", zorder=0)
+    return artists
+
+
+# ---------------------------------------------------------------------------
+# Result views.
+# ---------------------------------------------------------------------------
+
+
+def brackets(ax, specs: Sequence, top: float, bottom: float, bracket_kws=None, text_kws=None) -> list:
+    """
+    Elbow brackets stacked above `top`, narrowest lowest, one tier each: `specs` is a list of
+    `(x0, x1, text)`. Tiers clear one line of text at the axes' current size; the y-limit is raised to
+    fit them.
+    """
+    specs = sorted(specs, key=lambda s: abs(s[1] - s[0]))
+    base = top - min(bottom, ax.get_ylim()[0])
+    base = base if base > 0 else (abs(top) or 1.0)
+    margin = 0.06 * base
+    if any(text for _, _, text in specs):
+        size = matplotlib.font_manager.FontProperties(
+            size=(text_kws or {}).get("fontsize", text_size(None))
+        ).get_size_in_points()
+        share = 1.3 * size * ax.figure.dpi / 72 / max(ax.bbox.height, 1.0)
+        free = 1 - share * (len(specs) + 1.5)
+        if free > 0.3:
+            margin = max(margin, share * base / free)
+    artists = []
+    for tier, (x0, x1, text) in enumerate(specs):
+        y = top + margin * (1 + tier)
+        x0, x1 = sorted((x0, x1))
+        drop = 0.3 * 0.06 * base
+        (line,) = ax.plot(
+            [x0, x0, x1, x1],
+            [y - drop, y, y, y - drop],
+            **merge({"color": "black", "linewidth": 1}, bracket_kws),
+        )
+        label = ax.text(
+            (x0 + x1) / 2,
+            y,
+            text,
+            **merge({"ha": "center", "va": "bottom", "fontsize": text_size(None)}, text_kws),
+        )
+        artists.append((line, label))
+    if specs:
+        ax.set_ylim(top=top + margin * (len(specs) + 1.5))
+    return artists
+
+
+def corner_text(ax, text: str, text_kws=None):
+    """A note in the upper-left corner of the axes (an omnibus verdict)."""
+    style = {"ha": "left", "va": "top", "fontsize": text_size(9, 1), "color": INK, "transform": ax.transAxes}
+    return ax.text(0.02, 0.98, text, **merge(style, text_kws))
+
+
+def connect_units(ax, lines_xy: Sequence, line_kws=None) -> list:
+    """One thin grey line per unit through its points: `lines_xy` is a list of `(xs, ys)`."""
+    style = {"color": LINE_COLOR, "linewidth": 0.7, "alpha": 0.45, "zorder": 2}
+    return [ax.plot(xs, ys, **merge(style, line_kws))[0] for xs, ys in lines_xy]
+
+
+def forest(
+    ax, rows: Sequence[Mapping], colors: Mapping, null: float, log: bool, center_kws=None, interval_kws=None
+):
+    """
+    Horizontal forest: one row per entry (`y`, `center`, `low`, `high`, `color_key`), top to bottom, with a
+    vertical line at `null` (no effect); a log x-axis for ratios.
+    """
+    artists: dict[str, list] = {"centers": [], "intervals": []}
+    ax.axvline(null, color=LINE_COLOR, linewidth=1, zorder=0)
+    for r in rows:
+        color = colors[r["color_key"]]
+        if np.isfinite(r["low"]) and np.isfinite(r["high"]):
+            style = {"color": color, "linewidth": 1.6, "zorder": 2}
+            artists["intervals"].append(ax.hlines(r["y"], r["low"], r["high"], **merge(style, interval_kws)))
+        if np.isfinite(r["center"]):
+            style = {"marker": "s", "markersize": 6, "color": color, "linestyle": "none", "zorder": 3}
+            artists["centers"].extend(ax.plot([r["center"]], [r["y"]], **merge(style, center_kws)))
+    if log:
+        ax.set_xscale("log")
+    ax.set_yticks([r["y"] for r in rows])
+    ax.set_yticklabels([r["label"] for r in rows])
+    ax.set_ylim(len(rows) - 0.5, -0.5)
+    return artists
+
+
+def cluster_bars(ax, bars: Sequence[Mapping], cluster_kws=None) -> list:
+    """Thick horizontal bars marking clusters: `bars` is a list of `(y, start, stop, color)` dicts."""
+    return [
+        ax.hlines(
+            b["y"],
+            b["start"],
+            b["stop"],
+            **merge({"color": b["color"], "linewidth": 5, "capstyle": "butt"}, cluster_kws),
+        )
+        for b in bars
+    ]
+
+
+def qq(ax, groups: Mapping, colors: Mapping, points_kws=None) -> dict:
+    """
+    Normal Q-Q plot: per group, its standardized sorted values against the normal quantiles at
+    `(i - 0.5) / n`, and the identity line. `groups`: `{key: (values, label)}`.
+    """
+    from scipy.stats import norm
+
+    out = {}
+    for key, (values, label) in groups.items():
+        v = np.sort(np.asarray(values, dtype=float)[np.isfinite(np.asarray(values, dtype=float))])
+        if v.size < 2 or np.std(v, ddof=1) == 0:
+            continue
+        z = (v - v.mean()) / v.std(ddof=1)
+        theory = norm.ppf((np.arange(1, v.size + 1) - 0.5) / v.size)
+        out[key] = (theory, z, label)
+    artists = {"points": scatter(ax, out, colors, points_kws)}
+    lim = max([np.abs(np.r_[t, z]).max() for t, z, _ in out.values()] + [1.0]) * 1.05
+    artists["identity"] = ax.plot(
+        [-lim, lim], [-lim, lim], color=LINE_COLOR, linestyle="--", linewidth=1, zorder=0
+    )[0]
     return artists

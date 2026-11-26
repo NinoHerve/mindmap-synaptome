@@ -141,3 +141,30 @@ def test_levels_order():
     assert _data.levels(s, order=["a", "b"]) == ["a", "b"]
     with pytest.raises(ValueError, match=r"`order` entries \['z'\] aren't in the data"):
         _data.levels(s, order=["z"])
+
+
+def test_stars_and_effect_labels():
+    assert [_data.stars(p) for p in (0.0004, 0.004, 0.04, 0.4, np.nan)] == ["***", "**", "*", "ns", "ns"]
+    assert _data.effect_label("rank_biserial", 0.4213) == "r=+0.42"
+    assert _data.effect_label("hodges_lehmann", -0.04213) == "HL=-0.0421"
+    assert _data.effect_label("odds_ratio", 6.234) == "OR=6.2"
+    assert _data.effect_label("cles", np.nan) == "CLES=NA"
+
+
+def test_annotation_lines():
+    row = {"p": 0.02, "p_corrected": 0.0004, "rank_biserial": 0.5, "n": 12, "n_eff": 7.6}
+    diffs = np.array([1.0, 2.0, 0.0, -1.0])
+    lines = _data.annotation_lines(
+        ("stars", "p", "effect", "n", "n_eff", "counts", "winrate"), row, "rank_biserial", diffs
+    )
+    assert lines == ["***", "p < .001", "r=+0.50", "n = 12", "n_eff = 8", "2/1/1", "+0%"]
+    assert _data.check_annotate("stars", ["r"], paired=False) == ("stars",)
+    with pytest.raises(ValueError, match="'counts' / 'winrate' need paired units"):
+        _data.check_annotate(("counts",), [], paired=False)
+
+
+def test_oriented_differences():
+    pair = pd.DataFrame({"a": [3.0, 1.0], "b": [1.0, 2.0]})
+    np.testing.assert_allclose(_data.oriented_differences(pair, "a", "b", "a", True), [2.0, -1.0])
+    np.testing.assert_allclose(_data.oriented_differences(pair, "a", "b", "b", True), [-2.0, 1.0])
+    np.testing.assert_allclose(_data.oriented_differences(pair, "a", "b", "a", False), [-2.0, 1.0])

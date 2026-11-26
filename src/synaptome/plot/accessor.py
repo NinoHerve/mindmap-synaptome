@@ -1,5 +1,6 @@
 """
-`study.plot`: data views, by variable name (DESIGN.md 10). Result views come with step 14b.
+`study.plot`: data views, by variable name, and result views, by result (DESIGN.md 10; result views are
+in `synaptome.plot.results`).
 
 Every view takes the same names for the same things:
 
@@ -38,6 +39,88 @@ __all__ = ["PlotAccessor"]
 def _namer(labels: Mapping | None) -> Callable[[Any], str]:
     labels = dict(labels or {})
     return lambda v: str(labels.get(v, v))
+
+
+def draw_categorical(
+    ax,
+    kind: str,
+    frame: pd.DataFrame,
+    x: str,
+    hue: str | None,
+    x_levels: Sequence,
+    hue_levels: Sequence,
+    colors: Mapping,
+    center: str | None,
+    interval: str | None,
+    confidence: float,
+    points: bool,
+    fill_alpha: float | None,
+    seed: int,
+    names: Callable,
+    kws: Mapping,
+    overrides: Mapping | None = None,
+    jitter: float = 0.25,
+):
+    """
+    The categorical core shared by data and result views: one element per `x` (and `hue`) level of `frame`
+    (column `value`), with ticks. `overrides={x level: {"center": .., "low": .., "high": ..}}` replaces the
+    summary drawn (e.g. a test's own estimate).
+
+    Returns
+    -------
+    (artists, rows, table, positions, bottom, top)
+        `rows`: the summary drawn per cell with its `position`; `positions`: `{(x, hue): position}`;
+        `bottom` / `top`: the lowest / highest y drawn.
+    """
+    by = [x] + ([hue] if hue else [])
+    table = _data.summary_table(frame, by, center, interval, confidence, box=kind == "box")
+    slot = 0.8 / len(hue_levels)
+    rows = {tuple(r[c] for c in by): r for r in table.to_dict("records")}
+    for xv, values in (overrides or {}).items():
+        if (xv,) in rows:
+            rows[(xv,)].update(values)
+    draw_center = center is not None or any("center" in v for v in (overrides or {}).values())
+    draw_interval = interval is not None or any("low" in v for v in (overrides or {}).values())
+    cells, ordered, positions = [], [], {}
+    for i, xv in enumerate(x_levels):
+        for j, hv in enumerate(hue_levels):
+            key = (xv,) if hue is None else (xv, hv)
+            if key not in rows:
+                continue
+            pos = i + (j - (len(hue_levels) - 1) / 2) * slot
+            mask = frame[x] == xv if hue is None else (frame[x] == xv) & (frame[hue] == hv)
+            row = rows[key]
+            positions[(xv, hv)] = pos
+            ordered.append({**row, "position": pos})
+            values = frame.loc[mask, "value"].to_numpy(dtype=float)
+            cells.append(
+                {
+                    "pos": pos,
+                    "width": slot * 0.75,
+                    "color_key": xv if hue is None else hv,
+                    "values": values,
+                    "center": row["center"],
+                    "low": row["low"],
+                    "high": row["high"],
+                    "box": _data.box_summary(values) if kind == "box" else None,
+                }
+            )
+    artists, bottom, top = _draw.categorical(
+        ax,
+        cells,
+        kind,
+        colors,
+        fill_alpha=fill_alpha,
+        points=points,
+        seed=seed,
+        center=draw_center,
+        interval=draw_interval,
+        jitter=jitter,
+        **kws,
+    )
+    _draw.tick_labels(ax, range(len(x_levels)), [names(v) for v in x_levels])
+    ax.set_xlim(-0.5, len(x_levels) - 0.5)
+    return artists, ordered, table, positions, bottom, top
 
 
 class PlotAccessor:
@@ -105,49 +188,12 @@ class PlotAccessor:
         frame, names = view.frame, _namer(labels)
         x_levels = _data.levels(frame[x], order, view.all_levels.get(x))
         hue_levels = _data.levels(frame[hue], hue_order, view.all_levels.get(hue)) if hue else [None]
-        by = [x] + ([hue] if hue else [])
-        table = _data.summary_table(frame, by, center, interval, confidence, box=kind == "box")
         colors = self._colors(view, hue or x, hue_levels if hue else x_levels, palette)
-        slot = 0.8 / len(hue_levels)
-        rows = {tuple(r[c] for c in by): r for r in table.to_dict("records")}
-        cells, ordered = [], []
-        for i, xv in enumerate(x_levels):
-            for j, hv in enumerate(hue_levels):
-                key = (xv,) if hue is None else (xv, hv)
-                if key not in rows:
-                    continue
-                pos = i + (j - (len(hue_levels) - 1) / 2) * slot
-                mask = frame[x] == xv if hue is None else (frame[x] == xv) & (frame[hue] == hv)
-                row = rows[key]
-                ordered.append({**row, "position": pos})
-                values = frame.loc[mask, "value"].to_numpy(dtype=float)
-                cells.append(
-                    {
-                        "pos": pos,
-                        "width": slot * 0.75,
-                        "color_key": xv if hue is None else hv,
-                        "values": values,
-                        "center": row["center"],
-                        "low": row["low"],
-                        "high": row["high"],
-                        "box": _data.box_summary(values) if kind == "box" else None,
-                    }
-                )
         ax = _draw.get_ax(ax)
-        artists, _, _ = _draw.categorical(
-            ax,
-            cells,
-            kind,
-            colors,
-            fill_alpha=fill_alpha,
-            points=points,
-            seed=seed,
-            center=center is not None,
-            interval=interval is not None,
-            **kws,
-        )
-        _draw.tick_labels(ax, range(len(x_levels)), [names(v) for v in x_levels])
-        ax.set_xlim(-0.5, len(x_levels) - 0.5)
+        artists, ordered, table, _, _, _ = draw_categorical(
+            ax, kind, frame, x, hue, x_levels, hue_levels, colors, center, interval, confidence, points,
+            fill_alpha, seed, names, kws,
+        )  # fmt: skip
         handles = _draw.legend_handles(kind, hue_levels, colors, names, fill_alpha) if hue else None
         _draw.finish(
             ax,
@@ -846,3 +892,41 @@ class PlotAccessor:
         data = pd.DataFrame(rows)
         data.attrs.update(pooled=view.pooled, limits=limits)
         return Plot(ax, "agreement", data=data, points=pd.concat(points, ignore_index=True), artists=artists)
+
+    # -- result views (see `synaptome.plot.results`) ---------------------------------------------
+
+    def comparison(self, result, kind: str = "auto", reference: Any = None, **kwargs: Any) -> Plot:
+        """A test result as its groups, with brackets on significant pairs (`results.comparison`)."""
+        from . import results
+
+        return results.comparison(self._study, result, kind, reference, **kwargs)
+
+    def differences(self, result, reference: Any = None, **kwargs: Any) -> Plot:
+        """The per-unit differences, draws or difference curves behind a test (`results.differences`)."""
+        from . import results
+
+        return results.differences(self._study, result, reference, **kwargs)
+
+    def along(self, result, **kwargs: Any) -> Plot:
+        """A cluster test as curves with its significant clusters (`synaptome.plot.results.along`)."""
+        from . import results
+
+        return results.along(self._study, result, **kwargs)
+
+    def estimate(self, results_, effect_size: str | None = None, **kwargs: Any) -> Plot:
+        """Estimates with their intervals; a forest for pairs or several results (`results.estimate`)."""
+        from . import results
+
+        return results.estimate(self._study, results_, effect_size, **kwargs)
+
+    def normality(self, result, kind: str = "distribution", **kwargs: Any) -> Plot:
+        """A normality test as densities, histograms or Q-Q plots (`synaptome.plot.results.normality`)."""
+        from . import results
+
+        return results.normality(self._study, result, kind, **kwargs)
+
+    def omnibus(self, result, kind: str = "box", **kwargs: Any) -> Plot:
+        """An omnibus test as all its groups, with its verdict (`synaptome.plot.results.omnibus`)."""
+        from . import results
+
+        return results.omnibus(self._study, result, kind, **kwargs)

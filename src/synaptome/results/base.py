@@ -177,6 +177,23 @@ class Result:
             timing=self._timing,
         )
 
+    # -- figure ---------------------------------------------------------------------------------
+
+    def plot(self, **kwargs: Any):
+        """
+        The usual figure of this result, drawn on its question's study: a comparison for a test, curves
+        with clusters for a cluster test, a forest or points for an estimate, densities for a normality
+        test, the groups for an omnibus test. Keywords go to that view (`study.plot.comparison`, ...).
+        A result whose data changed since it was computed is refused.
+
+        Returns
+        -------
+        synaptome.plot.Plot
+        """
+        from ..plot.results import plot_result
+
+        return plot_result(self, **kwargs)
+
     # -- formatted tables ---------------------------------------------------------------------
 
     def _pretty(self, digits: int, vs: bool) -> pd.DataFrame:

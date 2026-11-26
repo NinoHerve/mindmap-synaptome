@@ -57,20 +57,20 @@ Folded into `PLAN.md` on 2026-11-26: each item below names the step that carries
 
 ### P1: main figures
 
-- [ ] *(PLAN 14b)* **`comparison` view, paired:** one point per subject per group, lines joining a subject's
+- [x] *(PLAN 14b)* **`comparison` view, paired:** one point per subject per group, lines joining a subject's
   points, significance brackets, `annotate=("stars", "effect", "counts")`.
 - [x] *(PLAN 14a)* **`violin` / `strip` data views** of a per-source variable, pooled over subjects or one panel
   per subject (`unit=` collapse optional).
 - [x] *(PLAN 14a)* **New: ECDF view** (`study.plot.ecdf(var, hue=..., subset=...)`), pooled or per subject with a
   median curve. This is the clearest figure for "mindmap's per-source error is below the baseline's
   for X% of sources": the baseline's and mindmap's curves on one axis.
-- [ ] *(PLAN 14b)* **`estimate` forest plot of several results** in one figure (e.g. mindmap vs baseline for
+- [x] *(PLAN 14b)* **`estimate` forest plot of several results** in one figure (e.g. mindmap vs baseline for
   EEG / magnetometers / gradiometers, plus mindmap vs watershed), one row per result × pair, with
   labels taken from the question titles.
 
 ### P2: secondary analyses and figures
 
-- [ ] *(PLAN 10, 12b done; 14b for the view)* **`compare_along` + `cluster_permutation` (paired) + `along` view:** RDM / lnMAG per depth bin
+- [x] *(PLAN 10, 12b, 14b)* **`compare_along` + `cluster_permutation` (paired) + `along` view:** RDM / lnMAG per depth bin
   (distance of the source to the inner skull), curves per comparison, the bins where mindmap
   differs from the baseline marked.
 - [x] *(PLAN 14a: `scatter(pair=..., identity=True)`)* **`scatter` with an identity line** (`identity=True`), e.g. skull thickness of each method vs

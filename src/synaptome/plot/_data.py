@@ -22,17 +22,25 @@ if TYPE_CHECKING:
     from ..study import Study
 
 __all__ = [
+    "ANNOTATIONS",
     "CENTERS",
     "INTERVALS",
+    "LOG_SCALE",
+    "NULLS",
     "View",
     "agreement",
+    "annotation_lines",
     "box_summary",
+    "check_annotate",
     "check_summary",
     "ecdf",
     "ecdf_median",
+    "effect_label",
     "levels",
     "moving_average",
+    "oriented_differences",
     "pair_frame",
+    "stars",
     "summarize",
     "summary_table",
     "view_frame",
@@ -383,3 +391,109 @@ def agreement(
         "high": bias + factor * sd,
     }
     return points, summary
+
+
+# ---------------------------------------------------------------------------
+# Result annotations.
+# ---------------------------------------------------------------------------
+
+#: Where an effect means "no difference", and the effects read on a log scale.
+NULLS = {"cles": 0.5, "odds_ratio": 1.0}
+LOG_SCALE = ("odds_ratio",)
+SYMBOLS = {
+    "cohens_dz": "dz",
+    "hedges_gz": "gz",
+    "cohens_d": "d",
+    "hedges_g": "g",
+    "rank_biserial": "r",
+    "cles": "CLES",
+    "mean_diff": "Δmean",
+    "hodges_lehmann": "HL",
+    "prop_diff": "Δp",
+    "odds_ratio": "OR",
+}
+_UNSTANDARDIZED = ("mean_diff", "hodges_lehmann", "prop_diff")
+ANNOTATIONS = ("stars", "p", "effect", "n", "n_eff")
+PAIRED_ANNOTATIONS = ("counts", "winrate")
+
+
+def stars(p: Any) -> str:
+    """Significance stars at .001 / .01 / .05; `"ns"` otherwise (and for a missing p)."""
+    if p is None or pd.isna(p):
+        return "ns"
+    return "***" if p < 0.001 else "**" if p < 0.01 else "*" if p < 0.05 else "ns"
+
+
+def effect_label(name: str, value: Any) -> str:
+    """`r=+0.42`, `HL=+0.0421`, `OR=6.2`: one effect size as annotated."""
+    if value is None or pd.isna(value):
+        number = "NA"
+    elif name in LOG_SCALE:
+        number = f"{value:.2g}"
+    elif name in _UNSTANDARDIZED:
+        number = f"{value:+.3g}"
+    else:
+        number = f"{value:+.2f}"
+    return f"{SYMBOLS.get(name, name)}={number}"
+
+
+def check_annotate(annotate: Any, effect_sizes: Sequence[str], paired: bool) -> tuple:
+    """`annotate` as a tuple, unknown keys refused with the ones this result offers."""
+    if annotate is None:
+        return ()
+    annotate = (annotate,) if isinstance(annotate, str) else tuple(annotate)
+    allowed = (*ANNOTATIONS, *(PAIRED_ANNOTATIONS if paired else ()), *effect_sizes)
+    unknown = [k for k in annotate if k not in allowed]
+    if unknown:
+        hint = " ('counts' / 'winrate' need paired units)" if set(unknown) & set(PAIRED_ANNOTATIONS) else ""
+        raise ValueError(f"Unknown annotation key(s) {unknown}{hint}. Choose from {list(allowed)}.")
+    return annotate
+
+
+def annotation_lines(
+    annotate: Sequence[str], row: Mapping, effect_size: str | None, diffs: np.ndarray | None = None
+) -> list[str]:
+    """
+    The text for one comparison, in `annotate` order, from one row of a test result (`vs()` orientation),
+    and the oriented per-unit differences for `"counts"` (better / tied / worse) and `"winrate"`.
+    """
+    from ..results.format import format_p
+
+    lines = []
+    for key in annotate:
+        if key == "stars":
+            lines.append(stars(row.get("p_corrected", row.get("p"))))
+        elif key == "p":
+            p = format_p(row.get("p_corrected", row.get("p")))
+            lines.append(f"p {p}" if p.startswith(("<", ">")) else f"p = {p}")
+        elif key == "effect" and effect_size is not None:
+            lines.append(effect_label(effect_size, row.get(effect_size)))
+        elif key == "n":
+            n = row.get("n", None)
+            lines.append(
+                f"n = {int(n)}"
+                if n is not None and not pd.isna(n)
+                else f"n = {row.get('n_reference')}/{row.get('n_competitor')}"
+            )
+        elif key == "n_eff" and not pd.isna(row.get("n_eff", np.nan)):
+            lines.append(f"n_eff = {row['n_eff']:.0f}")
+        elif key == "counts" and diffs is not None:
+            lines.append(f"{int((diffs > 0).sum())}/{int((diffs == 0).sum())}/{int((diffs < 0).sum())}")
+        elif key == "winrate" and diffs is not None and diffs.size:
+            lines.append(f"{(diffs > 0).mean() - 0.5:+.0%}")
+        elif key in row and key not in ("p", "n"):
+            lines.append(effect_label(key, row[key]))
+    return lines
+
+
+def oriented_differences(
+    pair: pd.DataFrame, a: Any, b: Any, reference: Any, higher_is_better: bool
+) -> np.ndarray:
+    """
+    Per-unit differences of a paired pair (`pair_data` with columns `a`, `b`) oriented so that positive means
+    `reference` is better.
+    """
+    d = pair[a].to_numpy(dtype=float) - pair[b].to_numpy(dtype=float)
+    if reference == b:
+        d = -d
+    return d if higher_is_better else -d

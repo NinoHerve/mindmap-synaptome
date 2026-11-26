@@ -220,10 +220,10 @@ Step 14 was split on 2026-11-26 (DESIGN §14): 14a = `Plot`, style, data views; 
 - **Tutorial:** create `13_plotting`.
 
 ### 14b. Result views
-- [ ] Result views: comparison (paired: one point per unit per group, lines joining a unit's points;
-      significance brackets), differences, along (clusters shaded), estimate, normality, omnibus;
-      `annotate=`; verification before drawing (refuse a stale result)
-- [ ] `estimate` forest plot of several results in one figure, one row per result × pair, labelled by
+- [x] Result views: comparison (paired: one point per unit per group, lines joining a unit's points;
+      significance brackets), differences, along (cluster bars), estimate, normality (incl. Q–Q), omnibus;
+      `annotate=`; verification before drawing (refuse a stale result); `result.plot()`
+- [x] `estimate` forest plot of several results in one figure, one row per result × pair, labelled by
       question title (TODO.md P1)
 - Reference: mindmap `metric/plot.py` (`group_comparison`, `paired_differences`, `cluster_permutation`,
   `estimate`), `_draw.py` (`brackets`, `cluster_spans`), `_plotdata.py` (annotations)
