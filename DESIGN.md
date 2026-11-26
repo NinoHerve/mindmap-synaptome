@@ -1,298 +1,440 @@
 # synaptome — design
 
-Status: agreed baseline (2026-10-02). Based on the study model in `numerical-brain/notes/Study.md`.
+Status: revised 2026-10-30 (baseline 2026-10-02). Based on the study model in `numerical-brain/notes/Study.md`
+and on what mindmap's `metric` module (MetricSuite) learned since: results are values verified against the
+data rather than stored and cached, estimates are separate from tests, and plots take results as input.
 
 ## 1. Purpose and scope
 
 synaptome holds **everything needed to analyse a study, from processed data onwards**, in one portable
-object, and makes every analysis run on it **reproducible**: the same analysis specification on the same
-data always gives the same result, and you can tell when a result no longer matches the data.
+object, and makes every statistic computed on it **reproducible and checkable**: the same question asked of
+the same data always gives the same answer, and any answer can be checked against the current data.
 
 In scope:
 - the study's identity, protocol, units, variable definitions and **analysis-ready values** (scores,
   features, summaries, modest arrays such as a curve per subject);
-- analyses (questions asked of the data) and their results;
+- questions asked of the data, the tests and estimates that answer them, and their results;
 - storage and sharing in an open format (Parquet + JSON);
-- statistics and plots driven by analyses.
+- plots of values and of results.
 
 Out of scope:
 - **processing**. synaptome never computes derived data. Values arrive already processed; their origin is
   documented (provenance), not executed;
-- raw data management (recordings, images). Large files can be referenced as attachments (path + checksum),
-  never loaded;
-- storing rendered figures (later, optional).
+- raw data management (recordings, images). Large files can be referenced as attachments (path + checksum);
+- storing results or figures inside the study.
 
-## 2. Structural principles (from the study note)
+## 2. Structural principles
 
 1. Definitions are separate from values: a variable is defined once and observed many times.
 2. Every value has an address: unit × position along the variable's dimensions.
 3. Plan is separate from execution: the protocol states what should happen, observations record what did.
 4. Raw is separate from derived: documented by provenance.
-5. Data are separate from questions: roles, subsets, methods and results live on analyses, never on the data.
+5. Data are separate from questions: roles, subsets and reductions live on questions, never on the data.
+6. **Questions are separate from answers**: a question fixes *what is compared on which data*; tests,
+   estimates and corrections answer it, as many as wanted, each giving its own result.
+7. **Results are values, not state**: the study never holds results. A result carries its question, its
+   settings and a fingerprint of the data it read, so it can be checked against the study at any time.
 
-Two consequences shape the API:
-- **Study** = everything that does not change between analyses (components 1–6, 9).
-- **Analysis** / **Result** = everything that depends on the question (components 7–8).
+## 3. Layers
 
-## 3. Object model
+Each layer only uses the layers below it.
+
+```
+plot/                      draws values and results                       study.plot.*
+results/                   labelled answers: table, data_key, correct, vs
+hypotheses/   estimates/   how to test · how big (registries + runners)    q.test(...), q.estimate(...)
+questions/                 roles → resolved design and data               study.compare(...), ...
+study/   io/               the data and its description; .syn storage
+engine/                    array maths, knows nothing above it            (internal calculator)
+```
+
+The flow of one analysis: **study → question → test / estimate → result → plot**, with `engine/` doing the
+arithmetic for tests and estimates.
+
+| Package | Role |
+|---|---|
+| `engine/` | Plain functions on NumPy arrays: tests, effect sizes, analytic and bootstrap intervals, p-value correction, effective sample size, cluster permutation. Reusable without a study. |
+| `study/` | `Study`: info, protocol, unit hierarchy, variable dictionary, values, attachments, views and manipulation. |
+| `io/` | `.syn` save / load / peek. |
+| `questions/` | `Question` kinds; resolution of roles into a design and an analysis table; the data fingerprint. |
+| `hypotheses/` | Test registry (what each test requires and reports) and the runner producing results. |
+| `estimates/` | Estimator registry (per group, per pair) and the runner producing estimates with intervals. |
+| `results/` | Result types: `PairwiseResult`, `OmnibusResult`, `ClusterResult`, `NormalityResult`, `DescribeResult`, `EstimateResult`. |
+| `plot/` | `study.plot`: data views and result views, returning `Plot`. |
+| `datasets/` | Toy studies with planted effects, one per study type (§12). |
+
+## 4. The study
 
 ```
 Study
 ├── info          StudyInfo            identity and context
-├── protocol      Protocol             arms, assignment, criteria, planned n, schedule (text), planned analyses
+├── protocol      Protocol             arms, assignment, criteria, planned n, schedule (text), planned questions
 ├── units         UnitHierarchy        levels (site ⊃ subject ⊃ session ...) + unit ids with parent links
 ├── variables     VariableDictionary   one Variable definition per name
 ├── (values)                           observations, stored per variable
-├── analyses      {name: Analysis}     question specifications (pre-specified or exploratory)
-├── results       {name: Result}       outputs, linked to an analysis and a data fingerprint
 └── attachments   {name: Attachment}   embedded files or referenced paths + checksums
 ```
 
-### 3.1 StudyInfo (identity and context)
-All optional. `title`, `description`, `investigators` (name, affiliation, ORCID, role), `institutions`,
-`start_date`, `end_date`, `funding`, `ethics` (committee, approval id), `registration` (registry id /
-pre-registration), `license`, `status` (`planned | ongoing | completed | terminated`), `keywords`, and a free
-`extra` dict.
+### 4.1 StudyInfo and Protocol
+`StudyInfo`: all optional — `title`, `description`, `investigators` (name, affiliation, ORCID, role),
+`institutions`, dates, `funding`, `ethics`, `registration`, `license`, `status`, `keywords`, `extra`.
 
-### 3.2 Protocol (the plan)
-All optional, mostly descriptive:
-- `arms`: names + descriptions of groups / arms / conditions;
-- `assignment`: how units are assigned (text, e.g. "block randomization, 1:1");
-- `inclusion`, `exclusion`: lists of criteria (text);
-- `schedule`: what happens when (text or a small table) — descriptive only, **not** used to address data;
-- `planned_n`: total or per arm;
-- `analyses`: the pre-specified questions — ordinary `Analysis` objects with `status="primary"/"secondary"`,
-  which can be written before any data exists.
+`Protocol`: all optional, mostly descriptive — `arms`, `assignment`, `inclusion`, `exclusion`, `schedule`
+(descriptive only, never used to address data), `planned_n`, and **`questions`**: pre-specified questions
+(§5) with `status="primary" | "secondary"`, which can be written before any data exists.
 
-### 3.3 Units and hierarchy
-- A **level** has a name and zero, one or several **parent levels**. One parent gives nesting
-  (`site ⊃ subject ⊃ session`); several parents give crossing: in a reading experiment, a `trial` belongs
-  to one `subject` *and* one `stimulus`. The levels therefore form a graph without cycles, not just a tree.
-- Each level holds its **unit ids** (unique within the level) and, for each parent level, each unit's parent
-  id. The `trial` table is `trial_id, subject_id, stimulus_id`: every trial maps back to both.
-- Shorthand: levels can be declared with a small expression language, parsed into the structured form:
+### 4.2 Units and hierarchy
+- A **level** has a name and zero, one or several parent levels. One parent gives nesting
+  (`site ⊃ subject ⊃ session`); several give crossing (`trial` under one `subject` *and* one `stimulus`).
+  Levels form a graph without cycles. Shorthand: `"site > subject > session"`, `"trial < subject * stimulus"`.
+- Unit ids are stored as given, may repeat under different parents, and are made unique internally.
+- **Repetitions are unit levels**: trials to average, simulation seeds, CV folds. A dimension is only for
+  ordered positions of one measurement (time samples, frequencies, visits) and within-unit factors.
+- The hierarchy tells which observations are independent (units of one level) and which are grouped.
+- Unit attributes (age, sex, group) are scalar variables at that level (`study.add_units(level, df)`).
 
-  ```python
-  study.units.define("site > subject > session")     # nesting, top to bottom
-  study.units.define("trial < subject * stimulus")    # trial under the crossing of subject and stimulus
-  ```
-
-- **Repetitions are unit levels.** Trials repeated to be averaged (evoked potentials), simulation seeds,
-  CV folds: each is a level under the units it repeats. A dimension is only for *ordered positions* of one
-  measurement (time samples, frequencies, visits).
-- The hierarchy is what tells the package **which observations are independent** (units of the same level
-  under different parents) and which are grouped. Fully crossed random factors need mixed models
-  (deferred); until then an analysis aggregates to one side (by-subject or by-stimulus analysis).
-- Unit *attributes* (age, sex, group) are **not** a separate concept: they are scalar variables attached to
-  that level (3.4). `study.add_units("subject", df)` adds the ids and stores every other column as a
-  scalar variable at level `subject`.
-
-### 3.4 Variables (data dictionary)
+### 4.3 Variables (data dictionary)
 
 | Field | Meaning | Example |
 |---|---|---|
-| `name` | identifier | `"weight"` |
-| `description` | free text | `"Body weight, morning, fasted"` |
+| `name`, `description` | identifier, free text | `"weight"` |
 | `level` | unit level it attaches to | `"subject"` |
 | `dtype` | `float`, `int`, `bool`, `category`, `string`, `datetime` | `float` |
 | `scale` | `nominal`, `ordinal`, `interval`, `ratio` | `ratio` |
 | `unit` | measurement unit | `"kg"` |
-| `categories` | allowed values (category / string / int); for ordinal variables their order is the ranking | `("low", "mid", "high")` |
-| `range` | allowed `(min, max)` for numeric / datetime, inclusive, either bound optional | `(20, 300)` |
-| `dims` | the variable's **shape**: named dimensions, each with optional unit/description | `(Dim("time", unit="week"),)` |
-| `kind` | `measured` or `manipulated` | `measured` |
-| `instrument` | how it was obtained | `"scale Seca 874"` |
-| `origin` | `raw` or `derived` (optional) | `derived` |
-| `provenance` | free record: pipeline, version, parameters, sources (may name things outside the study) | `{"pipeline": "fmriprep", "version": "23.2"}` |
+| `categories`, `range` | allowed values; ordered categories rank an ordinal variable | `(20, 300)` |
+| `dims` | the variable's shape: named dimensions | `(Dim("time", unit="week"),)` |
+| `kind`, `instrument`, `origin`, `provenance` | how it was obtained | `measured`, `{"pipeline": ...}` |
+| `replicates_of` | for a variable of resampled draws: the variable it replicates (§7.3) | `"accuracy"` |
 
-A variable's **dimensions** are part of its definition, not variables themselves: time points, visits,
-channels, frequencies, *and within-unit factors* (condition, method) are all dimensions. A scalar variable
-has `dims=()`.
+A `Dim` may have a **kind**: `None` (an ordinary axis), `"replicate"` (bootstrap draw number) or
+`"jackknife"` (left-out unit number). A replicate variable has the same level and dimensions as the variable
+it replicates, plus one replicate (or jackknife) dimension.
 
-**Validation.** A variable is either defined explicitly (`study.variables.define(...)`) or inferred from the
-first values given (dtype, dims, level), and the inferred definition is shown to the user. From then on it
-is **strict**: every new value is checked against the definition (unknown unit id, wrong level, missing or
-extra dimension, wrong dtype, category not allowed, value out of range → error naming the problem).
+Validation is strict once a variable is defined, explicitly or by inference from its first values (shown with
+an `InferenceNotice`). Scale and dtype are later read by questions to check which tests apply.
 
-### 3.5 Values (observations)
-- Address of a value: `(unit id at the variable's level, coordinate along each dimension)`.
-- A scalar variable has at most one value per unit; an array variable has one value per unit per
-  coordinate combination. Units may have different coordinates (subject A measured at weeks 0, 2, 4;
-  subject B at 0, 4): no padding is forced.
-- Missing values are explicit (NaN / null), never silently dropped from storage.
-- Values are append-or-replace per unit; replacing raises unless `overwrite=True`.
+### 4.4 Values
+- Address: `(unit id at the variable's level, coordinate along each dimension)`; at most one value each.
+- Units may have different coordinates (no forced padding). Missing values are explicit.
+- Replacing a value raises unless `overwrite=True`. The time each variable was last added is recorded
+  (`added_at`), for the before/after-data report (§9).
 
-### 3.6 Where between- and within-unit factors live
-This is the key modelling rule, and it follows from 3.3–3.4:
+### 4.5 Where factors live — the key modelling rule
 
 | Factor | Stored as | Comparison it implies |
 |---|---|---|
-| **between-unit** (group, sex, site) | a scalar variable at the unit's level | independent samples |
-| **within-unit** (condition, method, time) | a dimension of the outcome variable | paired / repeated measures |
-| **nesting** (sessions within subjects) | the unit hierarchy | clustered; aggregate or model the upper level |
+| between-unit (group, sex, site) | a scalar variable at the unit's level | independent samples |
+| within-unit (condition, method, time) | a dimension of the outcome variable | paired / repeated measures |
+| nesting (sessions within subjects) | the unit hierarchy | clustered: reduce to the unit of independence |
 
-So an analysis never has to be told "paired" or "independent": it is read off where the exposure lives.
+A question is therefore never told "paired" or "independent": it reads it off where the exposure lives.
 
-### 3.7 Analysis (one question)
-A plain, serializable specification (stored as JSON):
+### 4.6 Attachments
+Name → an embedded file (protocol PDF, code archive) or a reference `{path, sha256, size}`.
+
+## 5. Questions
+
+A question states **what is compared on which data**. It holds no numbers and no choice of test. It is
+created from the study, resolves its data lazily, and is the single source of data for every test, estimate
+and plot built on it, so they cannot disagree.
+
+```python
+q = study.compare(
+    "accuracy", by="method", reference="wcset",
+    subset={"snr": 10}, reduce={"run": "mean"},
+    title="wCSET vs competitors at SNR 10",
+    description="Is wCSET more accurate than each competitor once runs are averaged per region?",
+)
+```
+
+### 5.1 Common fields
 
 | Field | Meaning |
 |---|---|
-| `name` | identifier, unique in the study |
-| `question` | free text |
-| `status` | `primary`, `secondary`, `exploratory` |
-| `outcome` | variable name |
-| `exposure` | variable (between) or dimension (within) whose levels are compared or used as predictor |
-| `covariates` | variables to adjust for |
-| `unit` | level whose units are the independent observations (default: the outcome's level) |
-| `subset` | filters on variables and dimension coordinates, e.g. `{"group": ["A", "B"], "time": [0, 12]}` |
-| `reduce` | named reductions of **dimensions** or **unit levels** not used by the question, e.g. `{"time": "slope"}` (a dimension) or `{"trial": "mean"}` (collapse trials onto their parent units) — curated set: `mean`, `median`, `sum`, `count`, `slope`, `auc`, `first`, `last`, `at` |
-| `method` | name from the built-in registry, plus `params` |
-| `estimand` | free text (optional) |
-| `alpha`, `correction` | significance threshold and multiple-comparison correction |
+| `title` | short label; default title of results and plots; unique key in the protocol |
+| `description` | the interpretation, in words (optional) |
+| `outcome` | variable read |
+| `subset` | filters on variables and coordinates, e.g. `{"group": ["A", "B"], "time": [0, 12]}` |
+| `reduce` | named reductions of dimensions or unit levels not used by the question: `mean`, `median`, `sum`, `count`, `slope`, `auc`, `first`, `last`, and `("at", coordinate)`; unit levels take only `mean`, `median`, `sum`, `count` |
+| `unit` | what the independent observations are: a level (default: the outcome's level, after `reduce`), or an ordered dimension to pair on its coordinates (e.g. timepoints of one recording) |
+| `status` | `primary`, `secondary`, `exploratory` (default); meaningful in the protocol |
+| `specified_at` | when the question was created |
 
-`reduce` is not processing: it is part of the question ("compare *slopes* over time between groups") and is
-fully described by its name, so it serializes and replays exactly.
+### 5.2 Kinds
 
-**Methods (v0.1, built-in only).** Each declares the roles it needs and checks them:
+| Kind | Entry point | Extra roles | Answered by |
+|---|---|---|---|
+| `Compare` | `study.compare(outcome, by=...)` | `by` (exposure, 2+ levels), `reference` or `pairs` (default: all pairs), `higher_is_better` | pairwise tests, omnibus tests, per-group and per-pair estimates |
+| `CompareAlong` | `study.compare_along(outcome, by=..., along=...)` | as `Compare` + `along` (an ordered dimension kept unreduced) | cluster permutation; estimates per coordinate |
+| `Distribution` | `study.distribution(outcome, by=None)` | optional grouping | `describe`, normality tests |
+| `Associate` *(later)* | `study.associate(outcome, predictors=...)` | predictors, covariates | correlation, OLS |
 
-| Method | Needs | Picks automatically |
+`reference` and `higher_is_better` orient every answer: in results, "positive" always means the reference is
+better (§9).
+
+### 5.3 Resolution
+`q.design` and `q.data` are computed on first access (`questions/resolve.py`):
+1. apply `subset`; 2. apply `reduce` (dimensions, then unit levels up to `unit`);
+3. read the design: **paired** when `by` is a dimension of the outcome, **independent** when it is a variable
+   at the unit's level (joined through the hierarchy when exactly one path exists);
+4. build the analysis table: one row per (unit, group) — and per `along` coordinate — and, for paired
+   designs, the complete cases of each pair separately;
+5. compute `q.data_key`: a hash of the resolved table and of the definitions it read.
+
+`q.design` is a small read-only description: `paired`, groups and pairs, number of units, the unit of
+independence, whether that unit is an ordered axis (serial correlation), the outcome's scale and whether
+it is binary, and the replicate variables found (§7.3).
+
+### 5.4 Guard rails
+The question refuses what its design makes invalid, with an error naming the problem:
+- levels below the unit of independence left unreduced (pseudo-replication);
+- a test or estimator whose requirements the design does not meet (§6, §7);
+- `reference` or `pairs` naming groups that don't exist after `subset`;
+- `along` that isn't an ordered dimension of the outcome.
+
+It warns, without refusing, when a test that assumes independent observations pairs on an ordered axis
+(serial correlation: use `ttest_ess`).
+
+### 5.5 Serialization
+Questions have no file of their own. They serialize (`to_dict` / `from_dict`) only to be **recorded**: inside
+every result, and in the protocol when pre-specified. `study.question(spec)` rebuilds one on a study.
+
+## 6. Tests (`hypotheses/`)
+
+```python
+r = q.test("wilcoxon", alternative="greater", effect_sizes=("rank_biserial", "hodges_lehmann"))
+```
+
+Each test is one **registry entry** (`hypotheses/registry.py`):
+
+| Entry field | Meaning |
+|---|---|
+| `name` | e.g. `"wilcoxon"` |
+| `answers` | question kinds it answers (`Compare`, `CompareAlong`, `Distribution`) |
+| `requires` | design conditions: `paired` / `independent`, `k == 2` / `k >= 3`, outcome scales, `binary`, `ordered_unit` |
+| `function` | the `engine/` function that computes it |
+| `params` | the parameters it accepts and their defaults (`offset`, `alternative`, `zero_method`, `n_boot`, ...) |
+| `effect_sizes` | the effect sizes it may report (first = default), all computed through `estimates/` |
+| `result` | the result type it produces |
+
+Built-in tests:
+
+| Question | Paired | Independent |
 |---|---|---|
-| `compare` | outcome, exposure (2+ levels) | paired vs independent (3.6), 2 vs k groups, parametric or not (`params={"parametric": bool}`) |
-| `compare_along` | outcome with a dimension, exposure | cluster permutation along that dimension, paired or independent |
-| `correlate` | 2+ variables | Pearson / Spearman |
-| `regress` | outcome, predictors | OLS, dummy-coded categoricals, standardized betas |
-| `normality` | outcome (± grouping) | Shapiro / D'Agostino |
-| `describe` | outcome (± grouping) | descriptive table |
+| `Compare`, 2 groups | `wilcoxon`, `paired_ttest`, `ttest_ess` (ordered unit), `mcnemar` (binary), `bootstrap` | `mannwhitneyu`, `ttest`, `welch`, `bootstrap` |
+| `Compare`, 3+ groups (omnibus) | `friedman`, `rm_anova` | `kruskal`, `anova` |
+| `CompareAlong` | `cluster_permutation` (sign flips) | `cluster_permutation` (label shuffles) |
+| `Distribution` | `shapiro`, `normaltest` | |
 
-Custom methods (by importable dotted path, or registered by name) are deferred as an optional feature; arbitrary work is still possible on
-`study.to_df()`, it is just not recorded as an analysis.
+- A pairwise test runs once per pair of the question, each on its own complete cases.
+- `offset` and `alternative` define the hypothesis (`group_a - group_b` vs `offset`): superiority by a
+  margin, non-inferiority. Effect sizes always describe the raw difference; only the p-value moves.
+- `bootstrap` tests any estimator: p-value and interval from the same draws, so they always agree
+  (percentile / basic / BCa, bias diagnostics in the table).
+- `correction` is applied on return (default `"holm"`, a no-op with one comparison); see §8.
+- Adding a test = adding one engine function and one registry entry.
 
-### 3.8 Result
-- the analysis specification it came from (a copy + its hash);
-- a **data fingerprint**: a hash of exactly the values the analysis read (after subset and reduce);
-- software versions, `computed_at`;
-- **timing**: when the analysis was specified (`specified_at`) versus when the values it read were last
-  added. The result reports `specified: before data | after data`. Nothing is locked -- an analysis can be
-  edited or recreated at any time -- but a question written after seeing the data shows as such;
-- the content: estimates, CIs, effect sizes, p-values (corrected and raw), and tables (DataFrames);
-- `is_stale(study)`: True when the study's current data no longer has the same fingerprint.
+## 7. Estimates (`estimates/`)
 
-Only the **latest** result per analysis is kept; history is left to version control (the folder form of
-`.syn` diffs well under git). Running an analysis twice on unchanged data reuses the stored result (this
-replaces mindmap's stats cache).
-Figures are drawn on demand from a Result (`result.plot()`), never stored (storing them is a later option).
+```python
+e = q.estimate("hodges_lehmann", ci="analytic")      # independent of any test
+```
 
-### 3.9 Attachments
-Name → either an embedded file (protocol PDF, consent form template, code archive) or a reference
-`{path, sha256, size}` for large external files.
+An estimate answers "how large", with no hypothesis. Each estimator is one registry entry
+(`estimates/registry.py`) with `requires` (as for tests) and its analytic interval when one exists.
 
-## 4. Storage: `.syn`
+| Family | Estimators |
+|---|---|
+| per group | `mean`, `median`, `proportion` |
+| per pair, unstandardized | `mean_diff`, `hodges_lehmann`, `prop_diff`, `odds_ratio` |
+| per pair, standardized | `cohens_d`, `hedges_g`, `cohens_dz`, `hedges_gz`, `rank_biserial`, `cles` |
+| omnibus | `eta_squared`, `partial_eta_squared`, `epsilon_squared`, `kendalls_w` |
+
+### 7.1 Intervals
+`ci="analytic"` (t, signed-rank, binomial, Wilson, Newcombe; error for estimators that have none),
+`"bootstrap"` (any estimator; `n_boot`, `seed`, `interval="percentile" | "basic" | "bca"`), or `None`.
+`level` defaults to 0.95. With an ordered unit, `mean_diff`'s analytic interval uses the effective sample size.
+
+### 7.2 Tests reuse estimates
+A test reports its effect sizes by calling the same estimators, so a test's effect size and the standalone
+estimate are always identical. Restriction applies only to what a test bundles (§6 `effect_sizes`); any
+estimator the design allows can be asked of the question directly.
+
+### 7.3 Registered replicates
+When resampling happens upstream (e.g. spikes re-averaged per draw), the draws are stored as a replicate
+variable (`replicates_of=outcome`, one `replicate` dimension; optionally a `jackknife` variable for BCa).
+`ci="bootstrap"` and the `bootstrap` test then read those draws, resolved exactly like the outcome, instead of
+resampling. With several replicate variables, `replicates=` picks one.
+
+## 8. Corrections
+
+Multiple-comparison correction transforms an existing result and never reruns a test:
+
+```python
+r2 = r.correct("fdr_bh", alpha=0.05)
+```
+
+Methods: `none`, `bonferroni`, `holm`, `fdr_bh`, `fdr_by`. A cluster result has two families: `"cluster"`
+(every cluster of every pair pooled) or `"pair"` (one p per pair, its smallest cluster p). New methods go in
+`engine/correction.py`.
+
+## 9. Results
+
+A result is a plain value: the study never holds it.
+
+| Field | Meaning |
+|---|---|
+| `question` | the question it answers (object; serialized as its spec) |
+| `method` | test or estimator name, with every setting used (seed included) |
+| `table` | one row per pair / group / cluster: statistic, p, p corrected, significant, effect sizes, CIs, n |
+| `correction`, `alpha` | applied correction |
+| `data_key` | the question's data fingerprint at computation time |
+| `computed_at`, `versions` | timestamps and software versions |
+| `timing` | `"before data"` / `"after data"`: the question's `specified_at` vs the `added_at` of what it read |
+
+Behaviour:
+- `result.correct(...)` → a new result (§8).
+- `result.vs(reference=None)` → one row per competitor, oriented by the question (`reference`,
+  `higher_is_better`): positive = reference better; offsets, alternatives and CI bounds flipped to match.
+- `study.verify(result)` → re-resolves the result's question on the study and compares `data_key`.
+  Plots and helpers raise when it fails.
+- `result.differences()` (paired): the per-unit differences behind the test; `result.draws()` (bootstrap):
+  the draws behind the p-value and interval.
+- `result.save(path)` / `syn.load_result(path)`: optional, a result on its own (JSON + Parquet table).
+- `repr` shows the question's title, the method and the table.
+
+## 10. Plots (`plot/`)
+
+`study.plot` is an accessor; every method returns a `Plot` (axes, the numbers drawn, artists by layer) that
+unpacks as `fig, ax`, and accepts `ax=`.
+
+- **Data views**, by variable name: `box`, `violin`, `bar`, `point`, `strip`, `line`, `scatter`,
+  `distribution`, `histogram`. Common arguments: `x`, `hue`, `unit` (collapse to one value per unit),
+  `subset`, `center` (`mean` / `median`), `interval` (`iqr`, `sd`, `sem`, `ci`).
+- **Result views**, by result: `comparison` (groups with significance brackets), `differences` (paired
+  differences, or bootstrap draws), `along` (curves with significant clusters), `estimate` (forest plot),
+  `normality`, `omnibus`. They verify the result, then draw `result.question.data`, so the plot shows exactly
+  what was tested. `annotate=("stars", "p", "effect", "n_eff", "winrate", "counts")` picks the text; the
+  center and interval default to the ones matching the test.
+- Style: one font size and a stable group → colour mapping across figures; `palette`, `labels`, per-layer
+  `*_kws`.
+
+## 11. Storage: `.syn`
 
 A folder, or the same tree in a single zip file (`.syn`, members stored uncompressed):
 
 ```
 trial.syn
-├── manifest.json            format_version, synaptome_version, created_at, software versions
-├── study.json               info, protocol, hierarchy (levels), variable dictionary
-├── units/<level>.parquet    id, parent_id
+├── manifest.json              format_version, synaptome_version, created_at, software versions
+├── study.json                 info, protocol (without questions), hierarchy, variable dictionary
+├── units/<level>.parquet      ids + parent ids
 ├── values/<variable>.parquet  long table: <level id>, <dim coords...>, value
-├── analyses/<name>.json     analysis specifications
-├── results/<name>/result.json + <table>.parquet
+├── questions/<title>.json     pre-specified questions of the protocol
 └── attachments/...
 ```
 
-Every Parquet file also carries its variable definition in its key-value metadata, so a single file copied
-out of the study still says what it contains. Any tool reading Parquet (pandas, polars, R `arrow`, MATLAB
-`parquetread`, DuckDB) can open the data without synaptome.
+Every Parquet file carries its variable definition in its metadata, so a file copied out of the study still
+says what it contains. Results are never stored in a study.
 
-## 5. API at three levels of effort
-
-Only values are required; everything else is optional and adds validation or documentation.
+## 12. API at three levels of effort
 
 ```python
 import synaptome as syn
 
 # Level 0 -- explore
 study = syn.Study("Weight trial")
-study.add("weight", df, level="subject")     # columns: subject, time, weight -> definition inferred and shown
-study.compare("weight", by="group")          # records an exploratory Analysis + its Result
+study.add("weight", df)                                    # definition inferred and shown
+q = study.compare("weight", by="group", reduce={"time": "last"})
+q.test("mannwhitneyu")
 
 # Level 1 -- structure and validation
-study.add_units("subject", subjects_df)      # ids + group/age/sex as subject-level variables
-study.variables.define("weight", level="subject", dims=["time"], unit="kg", scale="ratio",
-                       range=(20, 300), kind="measured")
-study.add("weight", df)                      # strictly validated
+study.add_units("subject", subjects_df)                    # ids + group/age/sex as subject variables
+study.variables.define("weight", level="subject", dims=["time"], unit="kg", scale="ratio", range=(20, 300))
 
-# Level 2 -- full protocol, reproducible
-study.info.update(investigators=[...], license="CC-BY-4.0", registration="OSF-abc12")
-study.protocol.add_analysis(syn.Analysis(
-    "primary", question="Does treatment change the weight slope over 12 weeks?",
-    outcome="weight", exposure="group", covariates=["age", "sex"],
-    reduce={"time": "slope"}, method="regress", status="primary",
-))
-result = study.run("primary")
-result.table; result.plot()
+# Level 2 -- pre-specified, reproducible
+q = study.compare("weight", by="group", reduce={"time": "slope"},
+                  title="Slope by group", description="Does treatment change the 12-week weight slope?")
+study.protocol.add_question(q, status="primary")
 study.save("trial.syn")
+...
+r = study.protocol.questions["Slope by group"].test("ttest")   # timing: "before data"
+study.plot.comparison(r, annotate=("stars", "effect"))
 ```
 
-Shortcuts (`study.compare`, `study.correlate`, `study.plot.*`) build and record an exploratory `Analysis`
-behind the scenes, so quick work leaves the same trail as planned work.
+## 13. The model on study types
 
-Views:
-- `study.to_df(variable)`: long table of one variable, optionally joined with unit-level variables;
-- `study.table(level="subject", variables=[...])`: wide table, one row per unit (array variables must be
-  reduced, e.g. `reduce={"time": "last"}`);
-- `study.describe()`: hierarchy, dictionary, counts and missingness.
+- **Case-control.** `group`, `score` at `subject`. `compare(score, by=group)` → independent.
+- **Crossover.** `score` with dims `(condition,)`. `compare(score, by=condition)` → paired.
+- **Longitudinal, two groups.** `weight` with dims `(time,)`. Curves: `compare_along(weight, by=group,
+  along=time)` → independent cluster test. Slopes: `compare(weight, by=group, reduce={time: slope})`.
+- **Simulation benchmark.** Levels `region > run`; `accuracy` at `run` with dims `(method, snr)`.
+  `compare(accuracy, by=method, reference="wcset", subset={snr: 10}, reduce={run: mean})` → paired across
+  regions; `compare_along(accuracy, by=method, along=snr, reduce={run: mean})` → paired cluster test.
+- **Timepoint pairing (one recording).** `correlation` at `subject` with dims `(method, time)`.
+  `compare(correlation, by=method, subset={subject: "48"}, unit="time")` → paired on timepoints;
+  `ttest_ess` accounts for the serial correlation, other tests warn.
+- **Upstream bootstrap.** `accuracy_boot` with `replicates_of="accuracy"` and a `replicate` dimension →
+  `q.test("bootstrap")` and `q.estimate(..., ci="bootstrap")` read its draws.
+- **Repeated trials (ERP).** `erp` at `trial` with dims `(time,)`. `compare_along(erp, by=group, along=time,
+  reduce={trial: mean})` → evoked response per subject, independent cluster test.
+- **Crossed subjects × stimuli.** `rt` at `trial < subject * stimulus`, `condition` at `stimulus`.
+  `compare(rt, by=condition, reduce={trial: mean}, unit=subject)` → paired across subjects.
 
-## 6. The model on four study types
-
-**Case-control.** Level `subject`. Variables at `subject`: `group` (measured: the diagnosis), `age`, `sex`,
-`score` (scalar). `compare(score, by=group)` → independent (group is a subject variable).
-
-**Crossover.** Level `subject`. `score` has dims `(condition,)`, condition ∈ {drug, placebo}.
-`compare(score, by=condition)` → paired (condition is a dimension of score).
-
-**Longitudinal, two groups.** Level `subject`. `group`, `age`, `sex` at subject; `weight` with dims `(time,)`.
-- "Does the curve differ?" → `compare_along(weight, by=group, along=time)` → independent cluster test.
-- "Does the slope differ, adjusting for age?" → `regress(weight, exposure=group, covariates=[age],
-  reduce={time: slope})`.
-
-**Simulation benchmark (mindmap).** Levels `region > run` (one run per seed). `accuracy` at `run`, with
-dims `(method, snr)`, method and snr manipulated.
-- `compare(accuracy, by=method, subset={snr: 10}, reduce={run: mean})` → runs averaged per region, then a
-  paired comparison across regions (method is a dimension).
-- `compare_along(accuracy, by=method, along=snr, reduce={run: mean})` → paired cluster test along SNR.
-
-**Repeated trials (evoked potentials).** Levels `subject > trial`. `group` at subject; `erp` at `trial` with
-dims `(time,)`. `compare_along(erp, by=group, along=time, reduce={trial: mean})` → trials averaged into one
-evoked response per subject, then an independent cluster test between groups.
-
-**Crossed subjects × stimuli.** Levels `subject`, `stimulus`, `trial < subject * stimulus`. `rt` at `trial`;
-`condition` at `stimulus`. `compare(rt, by=condition, reduce={trial: mean}, unit=subject)` → mean rt per
-subject per condition (condition reaches the subject through its trials' stimuli), then paired across
-subjects.
-
-## 7. Decisions log
-- Time points, visits, channels: dimensions of a variable's shape, not unit levels and not variables.
-- Validation: strict once a variable is defined (explicitly or by inference from its first values).
-- Crossed designs: levels may have several parents; symbolic shorthand `"trial < subject * stimulus"`.
+## 14. Decisions log
+- Time points, visits, channels: dimensions, not unit levels and not variables.
+- Validation: strict once a variable is defined (explicitly or by inference).
+- Crossed designs: levels may have several parents.
 - Repetitions to average (trials, seeds, folds): unit levels; `reduce` collapses them.
-- Results: latest only; version history is left to git.
-- Pre-specified analyses: not locked for now; specification time vs data time is recorded and reported.
-  An optional lock is on the deferred list.
-- Custom analysis methods: later, optional.
-- Figures: not stored for now.
-- Variables reached through the hierarchy (a stimulus variable needed per subject in a crossed design) are
-  resolved automatically when exactly one path exists; several paths raise and ask the user to choose.
-- Unit ids may repeat under different parents (trial `1` of every subject); they are made unique
-  internally by combining them with their parent ids, and stored as given.
+- Variables reached through the hierarchy are resolved when exactly one path exists; several paths raise.
+- Unit ids may repeat under different parents; made unique internally, stored as given.
+- *(2026-10-30)* Questions replace `Analysis`: they hold roles, a title and a description, never a method.
+  Tests and estimates are applied to a question, any number of times.
+- *(2026-10-30)* Results are values, never stored in the study and never reused: no cache. Staleness is
+  checked with `study.verify(result)` against a data fingerprint (from mindmap's `data_key`).
+- *(2026-10-30)* Questions have no file of their own; they serialize only inside results and the protocol.
+- *(2026-10-30)* Guard rails sit where the knowledge is: design ↔ test/estimator in the question, test ↔
+  bundled effect sizes in the test registry. Standalone estimates are free within the design.
+- *(2026-10-30)* Correction is a transformation of a result (`correct`), default Holm on `q.test`.
+- *(2026-10-30)* Answers are oriented by the question's `reference` / `higher_is_better`.
+- *(2026-10-30)* Upstream bootstrap draws are replicate variables linked by `replicates_of`, not unit
+  levels: draws are not independent units.
+- *(2026-10-30)* `stats/` renamed `engine/`; user-facing statistics are `hypotheses/` and `estimates/`.
+- *(2026-10-30)* `alternative` defaults to `"two-sided"` whatever the `offset`: a one-sided margin test is
+  spelled out, never implied by a non-zero offset.
+- *(2026-10-30)* Engine bootstrap parameters are named as in §7.1 (`level`, `n_boot`, `interval`). The engine
+  takes any callable; restricting `basic`/`bca` to additive estimators is the estimate registry's job. With
+  pre-computed draws, BCa uses no acceleration unless one is given (the draws need not resample the sample).
+- *(2026-10-30)* Cluster permutation is plain NumPy/SciPy (no MNE): t statistic per coordinate (paired: of the
+  differences; independent: Student, so one forming threshold fits every coordinate), max-mass null, exact
+  enumeration when all sign flips / relabellings fit in `n_permutations`.
+- *(2026-10-30)* No automatic recording of exploratory questions: they are cheap values.
+- Figures are never stored.
+- *(2026-11-01)* `at` is written `("at", coordinate)`: plain data, JSON-friendly, the coordinate keeps its type.
+  Other reducers are names. A coordinate absent from every unit raises (likely a typo); absent for one unit
+  gives NaN.
+- *(2026-11-01)* Reducers skip missing values; an all-missing group gives NaN (`count` gives 0, and `sum` gives
+  NaN, not 0). `first` / `last` are the first / last *observed* values along sorted coordinates. `slope` and
+  `auc` use each unit's own coordinates (ragged is fine) and give NaN with fewer than two points.
+- *(2026-11-01)* Unit levels are reduced only with `mean`, `median`, `sum`, `count`: unit ids have no order.
+  Levels are reduced bottom-up, each into the next level on the way (`table(level)`) or into its single
+  parent (`to_df`, which refuses a crossed level).
+- *(2026-11-01)* `to_df(name, reduce=...)` is the long-form view of a reduction (keeps the dimensions not
+  reduced); `table(level, reduce=...)` refuses unreduced dimensions and levels between the variable and `level`.
+- *(2026-11-01)* Joins (`with_`, and `by` in questions) only go up the hierarchy, on any branch: each row then
+  has exactly one value. A level reached by going down then up raises ("reduce first"). Several upward routes
+  (diamonds) are not ambiguous, since a unit has one ancestor per level.
+- *(2026-11-01)* Replicate variables: one `replicate` or `jackknife` dimension, dtype float or int, same level
+  and other dimensions as the variable replicated, which can't itself be a replicate. A replicated variable
+  can't be removed (or its level / dimensions changed) while replicates point at it; `rename` follows links;
+  `load(variables=...)` adds the replicated variable. `.syn` `FORMAT_VERSION` stays 1 (unreleased; new keys
+  default when absent).
 
-## 8. Deferred (keep on the list, optional)
-- storing rendered figures in results;
-- optional lock on pre-specified analyses once results exist (edits then require an explicit unlock that
-  is recorded);
-- custom analysis methods by importable dotted path, or registered by name;
-- dedicated measurement kinds: matrices (pairwise), predictions (y_true / y_pred), events;
-- mixed models (statsmodels as an optional extra);
-- export of a `datapackage.json` (Frictionless) for data deposits.
+## 15. Deferred (optional)
+- `Associate` questions: correlation and OLS (dummy coding, standardized betas);
+- mixed models (statsmodels as an optional extra), e.g. for fully crossed subjects × stimuli;
+- custom tests and estimators registered from user code (the registries make this cheap);
+- optional lock on pre-specified questions once results exist;
+- dedicated measurement kinds: matrices, predictions, events;
+- power simulation (mindmap's `core/power.py`);
+- `datapackage.json` (Frictionless) export.

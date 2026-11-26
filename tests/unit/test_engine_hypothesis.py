@@ -2,13 +2,14 @@ import numpy as np
 import pytest
 from scipy import stats
 
-from synaptome.stats import (
+from synaptome.engine import (
     StatResult,
     independent_test,
     normality,
     omnibus_independent,
     omnibus_paired,
     paired_test,
+    rank_biserial,
 )
 
 
@@ -292,3 +293,119 @@ def test_stat_result_to_dict():
     d = res.to_dict()
     assert d["test"] == "ttest"
     assert set(d) == set(StatResult.__dataclass_fields__)
+
+
+# -- Offset, zero_method, McNemar ---------------------------------------------------
+
+
+@pytest.mark.parametrize("alternative", ["two-sided", "greater", "less"])
+def test_paired_offset_matches_scipy_on_shifted_data(paired_data, alternative):
+    x, y = paired_data
+    t = paired_test(x, y, test="ttest", offset=0.3, alternative=alternative)
+    ref = stats.ttest_rel(x - 0.3, y, alternative=alternative)
+    assert (t.statistic, t.p_value) == pytest.approx((ref.statistic, ref.pvalue))
+    w = paired_test(x, y, offset=0.3, alternative=alternative)
+    ref = stats.wilcoxon(x - y - 0.3, alternative=alternative)
+    assert (w.statistic, w.p_value) == pytest.approx((ref.statistic, ref.pvalue))
+    assert t.offset == w.offset == 0.3
+
+
+def test_offset_leaves_the_effect_size_on_the_raw_difference(paired_data, independent_data):
+    x, y = paired_data
+    for test in ("wilcoxon", "ttest", "ttest_ess"):
+        assert paired_test(x, y, test, offset=0.5).effect_size == paired_test(x, y, test).effect_size
+    a, b = independent_data
+    for test in ("mannwhitneyu", "ttest", "welch"):
+        assert (
+            independent_test(a, b, test, offset=0.5).effect_size == independent_test(a, b, test).effect_size
+        )
+
+
+@pytest.mark.parametrize(
+    ("test", "ref"),
+    [
+        ("mannwhitneyu", stats.mannwhitneyu),
+        ("ttest", lambda a, b, **kw: stats.ttest_ind(a, b, equal_var=True, **kw)),
+        ("welch", lambda a, b, **kw: stats.ttest_ind(a, b, equal_var=False, **kw)),
+    ],
+)
+@pytest.mark.parametrize("alternative", ["two-sided", "greater"])
+def test_independent_offset_matches_scipy_on_shifted_data(independent_data, test, ref, alternative):
+    a, b = independent_data
+    res = independent_test(a, b, test=test, offset=0.4, alternative=alternative)
+    expected = ref(a - 0.4, b, alternative=alternative)
+    assert (res.statistic, res.p_value) == pytest.approx((expected.statistic, expected.pvalue))
+
+
+def test_offset_makes_a_margin_question():
+    # x beats y by about 1: significantly more than 0.5, not more than 1.5
+    rng = np.random.default_rng(9)
+    y = rng.normal(size=40)
+    x = y + 1 + rng.normal(0, 0.3, size=40)
+    assert paired_test(x, y, "ttest", offset=0.5, alternative="greater").p_value < 0.001
+    assert paired_test(x, y, "ttest", offset=1.5, alternative="greater").p_value > 0.5
+
+
+@pytest.mark.parametrize("zero_method", ["pratt", "zsplit"])
+def test_wilcoxon_zero_method_matches_scipy(zero_method):
+    d = np.array([0, 0, 0, -1, 2, 5, 7, 3, -0.5, 4, 1.5, 6], dtype=float)
+    res = paired_test(d, np.zeros_like(d), zero_method=zero_method)
+    ref = stats.wilcoxon(d, zero_method=zero_method)
+    assert (res.statistic, res.p_value) == pytest.approx((ref.statistic, ref.pvalue))
+    assert res.n == d.size
+    assert res.zero_method == zero_method
+    assert res.effect_size == pytest.approx(rank_biserial(d, np.zeros_like(d), True, zero_method))
+
+
+def test_wilcoxon_zero_method_wilcox_drops_zeros():
+    d = np.array([0, 0, 0, -1, 2, 5, 7, 3, -0.5, 4, 1.5, 6], dtype=float)
+    res = paired_test(d, np.zeros_like(d))
+    ref = stats.wilcoxon(d[d != 0])
+    assert (res.statistic, res.p_value) == pytest.approx((ref.statistic, ref.pvalue))
+    assert (res.n, res.zero_method) == (9, "wilcox")
+
+
+def test_wilcoxon_zeros_are_counted_after_the_offset():
+    res = paired_test([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], np.zeros(6), offset=2.0)
+    assert res.n == 5
+
+
+def _paired_binary(a, b, c, d):
+    """Matched 0/1 samples with `a` (1, 1), `b` (1, 0), `c` (0, 1) and `d` (0, 0) pairs."""
+    cells = [a, b, c, d]
+    return np.repeat([1, 1, 0, 0], cells).astype(float), np.repeat([1, 0, 1, 0], cells).astype(float)
+
+
+def test_mcnemar_is_the_exact_binomial_test_on_discordant_pairs():
+    x, y = _paired_binary(14, 6, 1, 5)
+    res = paired_test(x, y, test="mcnemar")
+    assert res.p_value == pytest.approx(stats.binomtest(6, 7, 0.5).pvalue) == pytest.approx(0.125)
+    assert (res.statistic, res.n) == (6.0, 26)
+    assert (res.effect_size, res.effect_size_type) == (pytest.approx(5 / 26), "prop_diff")
+    greater = paired_test(x, y, test="mcnemar", alternative="greater").p_value
+    assert greater == pytest.approx(stats.binomtest(6, 7, 0.5, alternative="greater").pvalue)
+
+
+def test_mcnemar_without_discordant_pairs():
+    res = paired_test(*_paired_binary(5, 0, 0, 5), test="mcnemar")
+    assert res.p_value == 1.0
+    assert res.effect_size == 0.0
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"test": "mcnemar", "offset": 0.1}, "offset"),
+        ({"test": "ttest", "zero_method": "pratt"}, "zero_method"),
+        ({"zero_method": "magic"}, "Unknown zero_method"),
+    ],
+)
+def test_paired_guard_rails(kwargs, match):
+    x, y = _paired_binary(3, 2, 1, 2)
+    with pytest.raises(ValueError, match=match):
+        paired_test(x, y, **kwargs)
+
+
+def test_mcnemar_needs_binary_values():
+    with pytest.raises(ValueError, match="binary outcome coded 0/1"):
+        paired_test([0, 1, 0.5], [1, 0, 0], test="mcnemar")

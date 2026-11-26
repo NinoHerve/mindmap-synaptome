@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from synaptome.stats import correct_pvalues
+from synaptome.engine import correct_pvalues
 
 P = [0.01, 0.04, 0.03, 0.005]
 

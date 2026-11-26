@@ -8,17 +8,20 @@ import copy as _copy
 import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
+from itertools import pairwise
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from .._utils import is_arraylike
+from .attachments import Attachments
 from .info import StudyInfo
 from .protocol import Protocol
+from .reduce import parse_reduce, reduce_dim, reduce_level
 from .units import UnitHierarchy
 from .values import UID, VALUE, InferenceNotice, ValueStore, notify_inferred
-from .variables import Dim, Variable, VariableDictionary
+from .variables import Variable, VariableDictionary
 
 __all__ = ["Study", "concat"]
 
@@ -27,8 +30,8 @@ class Study:
     """
     Everything about one study that does not depend on the questions asked of
     it: identity and context (`info`), the plan (`protocol`), the units and
-    their hierarchy (`units`), the data dictionary (`variables`) and the
-    values.
+    their hierarchy (`units`), the data dictionary (`variables`), the
+    values and `attachments`.
 
     Parameters
     ----------
@@ -51,6 +54,7 @@ class Study:
         self.protocol = Protocol()
         self.units = UnitHierarchy()
         self.variables = VariableDictionary(self.units)
+        self.attachments = Attachments()
         self._values = ValueStore()
         self._wire()
 
@@ -178,8 +182,9 @@ class Study:
             Replace values already stored at the same addresses (default False: raise).
 
         create_units: bool, optional
-            Create units that don't exist yet. Default: only when the level has no units at all (the first
-            data creates them); afterwards an unknown unit id is an error, so typos are caught.
+            Create units that don't exist yet, at this level and above. Default: only at levels that have
+            no units at all yet (the first data mentioning a level creates its units); at levels that
+            already have units, an unknown id is an error, so typos are caught.
 
         **ids_and_coords
             Array form only: unit ids (scalars) and dimension coordinates (1-D arrays).
@@ -250,12 +255,14 @@ class Study:
             if new_definition:
                 self.variables.add(var)
             if create_units is None:
-                create = self.units.n_units(lvl) == 0
-                create_parents = create and all(self.units.n_units(a) == 0 for a in self.units.ancestors(lvl))
-            else:
-                create = create_parents = create_units
-            if create:
-                self.units.add_units(lvl, frame[key_cols], create_parents=create_parents)
+                # The first data mentioning a level creates its units; levels that already have units stay
+                # strict, so unknown ids there are errors.
+                for lv in [*self.units.ancestors(lvl), lvl]:
+                    if self.units.n_units(lv) == 0 and lv in frame.columns:
+                        cols = [c for c in self.units.key_columns(lv) if c in frame.columns]
+                        self.units.add_units(lv, frame[cols].drop_duplicates())
+            elif create_units:
+                self.units.add_units(lvl, frame[key_cols], create_parents=True)
             uids = self.units.lookup(lvl, frame[key_cols])
 
             stored = {UID: uids}
@@ -353,7 +360,12 @@ class Study:
         self.variables[name]
         return self._values.added_at.get(name)
 
-    def to_df(self, name: str, with_: Sequence[str] | bool | None = None) -> pd.DataFrame:
+    def to_df(
+        self,
+        name: str,
+        with_: Sequence[str] | bool | None = None,
+        reduce: Mapping[str, Any] | None = None,
+    ) -> pd.DataFrame:
         """
         One variable as a long table: unit id columns, dimension columns, and the values in a column named
         after the variable.
@@ -363,11 +375,110 @@ class Study:
         name: str
 
         with_: list of str | True, optional
-            Other variables to join, e.g. `["group", "age"]`. Each must sit at the same level or above, and
-            its dimensions must be among this variable's (scalars are repeated along them). `True` joins
-            every scalar variable at the same level or above.
+            Other variables to join, e.g. `["group", "age"]`. Each must sit at the (result) level or above
+            it, on any branch of the hierarchy, and its dimensions must be among the remaining ones (scalars
+            are repeated along them). `True` joins every scalar variable at that level or above.
+
+        reduce: dict, optional
+            Reductions applied first, e.g. `{"time": "slope"}`, `{"time": ("at", 12)}` or
+            `{"trial": "mean"}` (see `synaptome.study.reduce`). Dimensions are reduced first, then unit
+            levels from the bottom up. Levels reduced must be the variable's level and, optionally, the
+            levels above it one by one; each is collapsed into its parent, which must be unique (for a
+            crossed level, use `table(level, reduce=...)` to say which parent).
+
+        Returns
+        -------
+        pd.DataFrame
         """
         var = self.variables[name]
+        out = self._raw_df(name, var)
+        level = var.level
+        if reduce:
+            spec = parse_reduce(reduce)
+            path = self._reduction_chain(name, var, spec)
+            self._check_spec_used(spec, [var], {path})
+            out = self._reduce_frame(out, name, var, spec, path)
+            level = path[-1]
+        dims = [c for c in var.dim_names if c in out.columns]
+
+        if with_ is True:
+            with_ = [
+                n
+                for n, v in self.variables._variables.items()
+                if n != name and v.is_scalar and self._is_at_or_above(v.level, level)
+            ]
+        for other in with_ or ():
+            out = self._join(out, level, dims, other, for_=name)
+        return out
+
+    def table(
+        self,
+        level: str,
+        variables: Sequence[str] | None = None,
+        reduce: Mapping[str, Any] | None = None,
+    ) -> pd.DataFrame:
+        """
+        A wide table with one row per unit of `level` and one column per variable.
+
+        Parameters
+        ----------
+        level: str
+
+        variables: list of str, optional
+            By default every scalar variable at `level` or above. A variable with dimensions, or below
+            `level`, can be listed when `reduce` brings it to one value per unit of `level`.
+
+        reduce: dict, optional
+            Reductions, e.g. `{"time": "slope"}` or `{"session": "mean", "trial": "median"}` (see
+            `synaptome.study.reduce`). Every dimension of a listed variable must be reduced, and so must
+            every level between the variable's level and `level` (otherwise several values would stand for
+            one unit). A crossed level is collapsed into the parent on the way to `level`.
+
+        Returns
+        -------
+        pd.DataFrame
+        """
+        self.units.level(level)
+        spec = parse_reduce(reduce)
+        if variables is None:
+            variables = [
+                n
+                for n, v in self.variables._variables.items()
+                if v.is_scalar and self._is_at_or_above(v.level, level)
+            ]
+        out = self.units.ids(level)
+        paths = set()
+        defs = [self.variables[n] for n in variables]
+        for var in defs:
+            name = var.name
+            unreduced = [d for d in var.dim_names if d not in spec]
+            if unreduced:
+                raise ValueError(
+                    f"{name!r} has dimension(s) {unreduced}: reduce them (e.g. reduce={{{unreduced[0]!r}: "
+                    f"'mean'}}) to get one value per {level}, or use to_df({name!r})."
+                )
+            if self._is_at_or_above(var.level, level):
+                path = (var.level,)
+            elif level in self.units.ancestors(var.level):
+                path = self.units.path(var.level, level)
+                missing = [lv for lv in path[:-1] if lv not in spec]
+                if missing:
+                    raise ValueError(
+                        f"{name!r} is at level {var.level!r}, below {level!r}: it has several values per "
+                        f"{level}. Reduce level(s) {missing} (e.g. reduce={{{missing[0]!r}: 'mean'}})."
+                    )
+            else:
+                self._not_above_error(name, var.level, level)
+            paths.add(path)
+            frame = self._reduce_frame(self._raw_df(name, var), name, var, spec, path)
+            on = self.units.key_columns(path[-1])
+            out = out.merge(frame[[*on, name]], on=on, how="left")
+        self._check_spec_used(spec, defs, paths)
+        return out
+
+    # -- reading helpers -----------------------------------------------------
+
+    def _raw_df(self, name: str, var: Variable) -> pd.DataFrame:
         stored = self._values.get(name)
         if stored.empty:
             stored = pd.DataFrame(
@@ -377,46 +488,75 @@ class Study:
         for d in var.dim_names:
             out[d] = stored[d].to_numpy()
         out[name] = self._output_values(var, stored[VALUE])
+        return out
 
-        if with_ is True:
-            with_ = [
-                n
-                for n, v in self.variables._variables.items()
-                if n != name and v.is_scalar and self._is_at_or_above(v.level, var.level)
-            ]
-        for other in with_ or ():
-            ov = self.variables[other]
-            if not self._is_at_or_above(ov.level, var.level):
+    def _join(self, frame: pd.DataFrame, level: str, dims: Sequence[str], other: str, for_: str):
+        """
+        Joins variable `other` onto `frame` (rows at `level`, with dimension columns `dims`). `other` must
+        sit at `level` or above it, on any branch: each row then has exactly one value of it.
+        """
+        ov = self.variables[other]
+        if not self._is_at_or_above(ov.level, level):
+            self._not_above_error(other, ov.level, level)
+        if not set(ov.dim_names) <= set(dims):
+            raise ValueError(f"{other!r} has dimensions {list(ov.dim_names)} that {for_!r} doesn't have.")
+        on = [*self.units.key_columns(ov.level), *ov.dim_names]
+        return frame.merge(self.to_df(other), on=on, how="left")
+
+    def _not_above_error(self, name: str, at: str, level: str):
+        if self.units.paths(level, at):
+            raise ValueError(
+                f"{name!r} is at level {at!r}, which isn't {level!r} or above it: each {level} unit relates "
+                f"to several {at} units. Reduce {name!r} to {level!r} first, or work at a lower level."
+            )
+        raise ValueError(
+            f"{name!r} is at level {at!r}, which isn't {level!r} or above it: "
+            f"the two levels are not related through the hierarchy."
+        )
+
+    def _reduction_chain(self, name: str, var: Variable, spec: dict) -> tuple[str, ...]:
+        """Levels collapsed by `to_df(reduce=...)`: the variable's level and the levels above it, in turn."""
+        named = [n for n in spec if n in self.units]
+        chain = [var.level]
+        while chain[-1] in named:
+            parents = self.units.parents(chain[-1])
+            if len(parents) != 1:
+                what = "is a root level" if not parents else f"has several parents {list(parents)}"
                 raise ValueError(
-                    f"{other!r} is at level {ov.level!r}, which isn't {var.level!r} or above it."
+                    f"Can't reduce level {chain[-1]!r} of {name!r}: it {what}. "
+                    f"Use table(level, reduce=...) to say which level to reduce to."
                 )
-            if not set(ov.dim_names) <= set(var.dim_names):
-                raise ValueError(f"{other!r} has dimensions {list(ov.dim_names)} that {name!r} doesn't have.")
-            on = [*self.units.key_columns(ov.level), *ov.dim_names]
-            out = out.merge(self.to_df(other), on=on, how="left")
-        return out
+            chain.append(parents[0])
+        stray = [n for n in named if n not in chain[:-1]]
+        if stray:
+            raise ValueError(
+                f"Can't reduce level(s) {stray} of {name!r}: only {var.level!r} and the levels directly "
+                f"above it can be reduced, one after the other."
+            )
+        return tuple(chain)
 
-    def table(self, level: str, variables: Sequence[str] | None = None) -> pd.DataFrame:
-        """
-        A wide table with one row per unit of `level` and one column per scalar variable at that level or
-        above (by default, all of them).
-        """
-        self.units.level(level)
-        if variables is None:
-            variables = [
-                n
-                for n, v in self.variables._variables.items()
-                if v.is_scalar and self._is_at_or_above(v.level, level)
-            ]
-        out = self.units.ids(level)
-        for name in variables:
-            var = self.variables[name]
-            if not var.is_scalar:
-                raise ValueError(f"{name!r} has dimensions {list(var.dim_names)}; use to_df() for it.")
-            if not self._is_at_or_above(var.level, level):
-                raise ValueError(f"{name!r} is at level {var.level!r}, which isn't {level!r} or above it.")
-            out = out.merge(self.to_df(name), on=self.units.key_columns(var.level), how="left")
-        return out
+    def _check_spec_used(self, spec: dict, defs: Sequence[Variable], paths: set) -> None:
+        used = {d for v in defs for d in v.dim_names} | {lv for p in paths for lv in p[:-1]}
+        unused = [n for n in spec if n not in used]
+        if unused:
+            names = [v.name for v in defs]
+            raise ValueError(
+                f"`reduce` names {unused}, which are neither dimensions nor reduced levels of {names}."
+            )
+
+    def _reduce_frame(
+        self, frame: pd.DataFrame, name: str, var: Variable, spec: dict, path: tuple[str, ...]
+    ) -> pd.DataFrame:
+        """Reduces the dimensions named in `spec`, then the levels of `path` (all but the last), bottom-up."""
+        dims = list(var.dim_names)
+        keys = self.units.key_columns(var.level)
+        for dim in [d for d in var.dim_names if d in spec]:
+            dims.remove(dim)
+            frame = reduce_dim(frame, name, dim, spec[dim], [*keys, *dims])
+        for lower, upper in pairwise(path):
+            keys = self.units.key_columns(upper)
+            frame = reduce_level(frame, name, lower, spec[lower], [*keys, *dims])
+        return frame[[*keys, *dims, name]]
 
     def describe(self) -> pd.DataFrame:
         """One row per variable: level, shape, dtype, how many units have values, and missing values."""
@@ -571,7 +711,10 @@ class Study:
             new.variables._variables = without
             new.variables._check_against_study(renamed)
             new.variables._variables = {
-                (name if k == old else k): (renamed if k == old else v) for k, v in defs.items()
+                (name if k == old else k): (
+                    renamed if k == old else replace(v, replicates_of=name) if v.replicates_of == old else v
+                )
+                for k, v in defs.items()
             }
             defs = new.variables._variables
             new._values.rename(old, name)
@@ -583,10 +726,23 @@ class Study:
                 raise ValueError(f"Can't rename dimension {old!r} to {name!r}: that name is taken.")
             for n in affected:
                 var = defs[n]
-                dims_ = tuple(Dim(name, d.unit, d.description) if d.name == old else d for d in var.dims)
+                dims_ = tuple(replace(d, name=name) if d.name == old else d for d in var.dims)
                 defs[n] = replace(var, dims=dims_)
                 new._values.replace(n, new._values.get(n).rename(columns={old: name}))
         return new
+
+    # ------------------------------------------------------------------
+    # Saving.
+    # ------------------------------------------------------------------
+
+    def save(self, path, overwrite: bool = False):
+        """
+        Saves the study: a single zip file if `path` ends with `.syn`, a folder otherwise. See
+        `synaptome.io.save`; reload with `synaptome.load`.
+        """
+        from ..io.syn import save
+
+        return save(self, path, overwrite=overwrite)
 
     # ------------------------------------------------------------------
 

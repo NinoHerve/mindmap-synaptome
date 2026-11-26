@@ -19,12 +19,13 @@ import pandas as pd
 
 from .._utils import json_default, json_safe
 
-__all__ = ["DTYPES", "KINDS", "ORIGINS", "SCALES", "Dim", "Variable", "VariableDictionary"]
+__all__ = ["DIM_KINDS", "DTYPES", "KINDS", "ORIGINS", "SCALES", "Dim", "Variable", "VariableDictionary"]
 
 DTYPES = ("float", "int", "bool", "category", "string", "datetime")
 SCALES = ("nominal", "ordinal", "interval", "ratio")
 KINDS = ("measured", "manipulated")
 ORIGINS = ("raw", "derived")
+DIM_KINDS = ("replicate", "jackknife")
 
 _NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 _RESERVED = frozenset({"value"})
@@ -55,14 +56,29 @@ def _check_choice(value: Any, choices: tuple[str, ...], what: str) -> None:
 
 @dataclass(frozen=True)
 class Dim:
-    """A named dimension of a variable's shape (time, frequency, channel, condition, ...)."""
+    """
+    A named dimension of a variable's shape (time, frequency, channel, condition, ...).
+
+    Attributes
+    ----------
+    name: str
+    unit: str | None
+        Unit of the coordinates (`"ms"`, `"Hz"`).
+    description: str
+    kind: str | None
+        None for an ordinary axis; `"replicate"` for the draw number of upstream bootstrap draws, or
+        `"jackknife"` for the left-out unit number of jackknife values. Only a replicate variable (see
+        `Variable.replicates_of`) has such a dimension.
+    """
 
     name: str
     unit: str | None = None
     description: str = ""
+    kind: str | None = None
 
     def __post_init__(self):
         _check_name(self.name, "dimension")
+        _check_choice(self.kind, DIM_KINDS, "dimension kind")
 
     @classmethod
     def coerce(cls, value: Dim | str | Mapping) -> Dim:
@@ -75,7 +91,7 @@ class Dim:
         raise TypeError(f"Cannot interpret {value!r} as a dimension (expected a name, a dict or a Dim).")
 
     def to_dict(self) -> dict:
-        return {"name": self.name, "unit": self.unit, "description": self.description}
+        return {"name": self.name, "unit": self.unit, "description": self.description, "kind": self.kind}
 
 
 @dataclass(frozen=True)
@@ -111,6 +127,10 @@ class Variable:
     provenance: dict
         Free record of how derived values were produced (pipeline, version, parameters, sources).
         Documentation only; must be JSON-serializable.
+    replicates_of: str | None
+        For a variable of resampled values (upstream bootstrap draws, jackknife values): the variable it
+        replicates. It then has the same level and dimensions as that variable, plus one dimension of kind
+        `"replicate"` or `"jackknife"`.
     inferred: bool
         True when the definition was inferred from data rather than written by the user.
     """
@@ -128,6 +148,7 @@ class Variable:
     instrument: str | None = None
     origin: str | None = None
     provenance: dict = field(default_factory=dict)
+    replicates_of: str | None = None
     inferred: bool = False
 
     def __post_init__(self):
@@ -185,6 +206,27 @@ class Variable:
             raise TypeError(f"Variable {self.name!r}: `provenance` must be a dict.")
         json.dumps(self.provenance, default=json_default)
 
+        resampled = [d.name for d in dims if d.kind is not None]
+        if self.replicates_of is None and resampled:
+            raise ValueError(
+                f"Variable {self.name!r} has replicate dimension(s) {resampled} but no `replicates_of`: "
+                f"name the variable it replicates."
+            )
+        if self.replicates_of is not None:
+            _check_name(self.replicates_of, "variable")
+            if self.replicates_of == self.name:
+                raise ValueError(f"Variable {self.name!r} can't replicate itself.")
+            if len(resampled) != 1:
+                raise ValueError(
+                    f"Variable {self.name!r} replicates {self.replicates_of!r}, so it needs exactly one "
+                    f"dimension of kind 'replicate' or 'jackknife' (got {resampled})."
+                )
+            if self.dtype not in ("float", "int"):
+                raise ValueError(
+                    f"Variable {self.name!r} replicates {self.replicates_of!r}: its dtype must be float or "
+                    f"int, not {self.dtype!r}."
+                )
+
     # ------------------------------------------------------------------
 
     @property
@@ -194,6 +236,11 @@ class Variable:
     @property
     def is_scalar(self) -> bool:
         return not self.dims
+
+    @property
+    def replicate_dim(self) -> Dim | None:
+        """The dimension of kind `"replicate"` or `"jackknife"`, if any."""
+        return next((d for d in self.dims if d.kind is not None), None)
 
     def check_dims(self, given: Sequence[str]) -> None:
         """Raises unless `given` names exactly this variable's dimensions."""
@@ -413,6 +460,28 @@ _CONVERTERS: dict[str, Callable[[pd.Series, str], pd.Series]] = {
 }
 
 
+def _check_replicate(replicate: Variable, target: Variable) -> None:
+    """Raises unless `replicate` fits `target`: same level, same dimensions plus one replicate dimension."""
+    if target.replicates_of is not None:
+        raise ValueError(
+            f"Variable {replicate.name!r} can't replicate {target.name!r}, which is itself a replicate "
+            f"of {target.replicates_of!r}."
+        )
+    if replicate.level != target.level:
+        raise ValueError(
+            f"Variable {replicate.name!r} is at level {replicate.level!r}, but the variable it replicates, "
+            f"{target.name!r}, is at level {target.level!r}."
+        )
+    expected = [*target.dim_names, replicate.replicate_dim.name]
+    missing = [d for d in expected if d not in replicate.dim_names]
+    extra = [d for d in replicate.dim_names if d not in expected]
+    if missing or extra:
+        raise ValueError(
+            f"Variable {replicate.name!r} must have the dimensions of {target.name!r} plus "
+            f"{replicate.replicate_dim.name!r}, i.e. {expected}: missing {missing}, unexpected {extra}."
+        )
+
+
 # ---------------------------------------------------------------------------
 # The dictionary.
 # ---------------------------------------------------------------------------
@@ -475,20 +544,35 @@ class VariableDictionary:
         return variable
 
     def update(self, name: str, **changes: Any) -> Variable:
-        """Changes fields of an existing definition (it is no longer marked as inferred)."""
+        """
+        Changes fields of an existing definition (it is no longer marked as inferred). Replicate variables
+        of `name` must still fit the new level and dimensions.
+        """
         known = {f.name for f in fields(Variable)} - {"name", "inferred"}
         unknown = sorted(set(changes) - known)
         if unknown:
             raise TypeError(f"Unknown Variable field(s) {unknown}.")
         updated = replace(self[name], **changes, inferred=False)
+        for dependent in self.replicates(name):
+            _check_replicate(dependent, updated)
         return self.add(updated, replace_existing=True)
 
     def remove(self, name: str) -> None:
-        """Removes a definition, and its values if the dictionary belongs to a study."""
+        """
+        Removes a definition, and its values if the dictionary belongs to a study. Raises while replicate
+        variables point at it: remove them first.
+        """
         self[name]
+        dependents = [v.name for v in self.replicates(name)]
+        if dependents:
+            raise ValueError(f"Can't remove {name!r}: {dependents} replicate it. Remove {dependents} first.")
         del self._variables[name]
         if self._on_remove is not None:
             self._on_remove(name)
+
+    def replicates(self, name: str) -> list[Variable]:
+        """The replicate variables of `name` (those with `replicates_of == name`)."""
+        return [v for v in self._variables.values() if v.replicates_of == name]
 
     def _check_against_study(self, variable: Variable) -> None:
         if variable.level not in self._units:
@@ -510,6 +594,14 @@ class VariableDictionary:
             raise ValueError(
                 f"Variable {variable.name!r}: dimension(s) {sorted(clashing)} are variable names."
             )
+        if variable.replicates_of is not None:
+            target = others.get(variable.replicates_of)
+            if target is None:
+                raise KeyError(
+                    f"Variable {variable.name!r} replicates unknown variable {variable.replicates_of!r}. "
+                    f"Define {variable.replicates_of!r} first."
+                )
+            _check_replicate(variable, target)
 
     def check_level_name(self, name: str) -> None:
         """Raises if a new level would clash with a variable or dimension name."""
@@ -531,6 +623,7 @@ class VariableDictionary:
             "scale",
             "kind",
             "origin",
+            "replicates_of",
             "inferred",
             "description",
         ]

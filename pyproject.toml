@@ -53,6 +53,7 @@ packages = ["src/synaptome"]
 testpaths = ["tests"]
 addopts = ["-ra", "--strict-markers", "--strict-config"]
 filterwarnings = ["error"]
+markers = ["slow: slower checks where precision matters (deselect with -m 'not slow')"]
 
 [tool.coverage.run]
 source = ["synaptome"]

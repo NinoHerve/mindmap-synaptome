@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from synaptome.stats import effective_sample_size
+from synaptome.engine import effective_sample_size
 
 
 def _ar1(n, phi, seed):

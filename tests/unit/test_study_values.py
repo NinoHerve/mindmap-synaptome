@@ -360,3 +360,91 @@ def test_concat_rejects_incompatible_definitions(study):
     other.variables.update("weight", unit="lb")
     with pytest.raises(ValueError, match="defined differently"):
         syn.concat([study.select(units={"subject": "s1"}), other.select(units={"subject": "s2"})])
+
+
+# -- Joins through the hierarchy ------------------------------------------------------------
+
+
+@pytest.fixture
+def crossed():
+    """rt at trial < subject * stimulus; condition at stimulus, group at subject."""
+    s = syn.Study()
+    s.units.define("trial < subject * stimulus")
+    s.add_units("subject", pd.DataFrame({"subject": ["a", "b"], "group": ["c", "t"]}))
+    s.add_units("stimulus", pd.DataFrame({"stimulus": ["x", "y"], "condition": ["easy", "hard"]}))
+    s.add(
+        "rt",
+        pd.DataFrame(
+            {
+                "subject": ["a", "a", "b"],
+                "stimulus": ["x", "y", "x"],
+                "trial": [1, 2, 1],
+                "rt": [0.3, 0.5, 0.4],
+            }
+        ),
+    )
+    return s
+
+
+def test_join_from_both_crossed_parents(crossed):
+    df = crossed.to_df("rt", with_=["condition", "group"])
+    assert df.columns.tolist() == ["subject", "stimulus", "trial", "rt", "condition", "group"]
+    assert df["condition"].tolist() == ["easy", "hard", "easy"]
+    assert df["group"].tolist() == ["c", "c", "t"]
+    assert set(crossed.to_df("rt", with_=True).columns) >= {"condition", "group"}
+
+
+def test_join_across_crossed_levels_raises(crossed):
+    with pytest.raises(ValueError, match=r"each subject unit relates to several stimulus units\. Reduce"):
+        crossed.to_df("group", with_=["condition"])
+    with pytest.raises(ValueError, match="each subject unit relates to several trial units"):
+        crossed.to_df("group", with_=["rt"])
+
+
+def test_join_unrelated_levels_raises(crossed):
+    crossed.add_units("site", pd.DataFrame({"site": ["p"], "country": ["FR"]}))
+    with pytest.raises(ValueError, match="not related through the hierarchy"):
+        crossed.to_df("rt", with_=["country"])
+    with pytest.raises(ValueError, match="not related through the hierarchy"):
+        crossed.table("subject", ["country"])
+
+
+def test_join_through_a_diamond_is_one_to_one():
+    # session < subject * scanner, both under site: two routes up to site, one site per session
+    s = syn.Study()
+    s.units.define("site > subject")
+    s.units.define("site > scanner")
+    s.units.define("session < subject * scanner")
+    s.add_units("site", pd.DataFrame({"site": ["A"], "city": ["Lyon"]}))
+    s.add(
+        "snr", pd.DataFrame({"site": ["A"], "subject": [1], "scanner": ["m1"], "session": [1], "snr": [9.0]})
+    )
+    assert s.to_df("snr", with_=["city"])["city"].tolist() == ["Lyon"]
+
+
+# -- Replicates through rename and select ------------------------------------------------
+
+
+@pytest.fixture
+def boot(study):
+    study.variables.define(
+        "weight_boot",
+        level="subject",
+        dims=["time", syn.study.Dim("draw", kind="replicate")],
+        replicates_of="weight",
+    )
+    return study
+
+
+def test_rename_keeps_replicates_linked(boot):
+    renamed = boot.rename(variables={"weight": "mass"}, dims={"draw": "b"})
+    assert renamed.variables["weight_boot"].replicates_of == "mass"
+    assert renamed.variables["weight_boot"].replicate_dim == syn.study.Dim("b", kind="replicate")
+    assert boot.variables["weight_boot"].replicates_of == "weight"
+
+
+def test_select_keeps_replicates_with_their_variable(boot):
+    with pytest.raises(ValueError, match=r"Can't remove 'weight': \['weight_boot'\] replicate it"):
+        boot.select(variables=["weight_boot"])
+    assert boot.select(variables=["weight", "weight_boot"]).variables.names == ["weight", "weight_boot"]
+    assert boot.drop(variables=["weight_boot"]).variables.names == ["group", "age", "weight"]

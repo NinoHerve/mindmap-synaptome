@@ -1,140 +1,189 @@
 # synaptome — implementation plan
 
 Built from `DESIGN.md` (the source of truth for the model and API). synaptome is independent of mindmap:
-mindmap's `metric` module was only used as reference code.
+mindmap's `metric` module (`/home/nino/Code/mindmap/mindmap/metric`, `core/stats.py`) is reference code only.
 
-## Package layout
+Order: from the lowest layer to the most superficial, each step resting only on finished ones
+(engine → study → datasets → questions → estimates → tests → protocol → plots → docs).
+
+How to run a step, test it and document it: see `CLAUDE.md`. Every step ends with `ruff`, `pytest` and the
+tutorials green, its **Tests** covered and its **Tutorial** work done.
+
+## Package layout (target)
 
 ```
 src/synaptome/
-├── __init__.py              # Study, Analysis, load, peek, __version__
-├── _utils.py                # json/filter helpers                                   (done)
-├── study/
-│   ├── study.py             # Study: the container, add/to_df/table/describe, select/copy/concat
-│   ├── info.py              # StudyInfo, Person
-│   ├── protocol.py          # Protocol (arms, criteria, schedule text, planned n, planned analyses)
-│   ├── units.py             # Level, UnitHierarchy, shorthand parser ("a > b", "t < s * x"), id tables
-│   ├── variables.py         # Dim, Variable, VariableDictionary, inference + validation
-│   ├── values.py            # per-variable value store (long tables), addressing, joins up the hierarchy
-│   └── attachments.py       # embedded files / path + checksum references
-├── analysis/
-│   ├── analysis.py          # Analysis specification (serializable), reduce
-│   ├── resolve.py           # roles -> data: subset, reduce, paths through the hierarchy, paired vs independent
-│   ├── methods/             # built-in registry: describe, normality, compare, compare_along, correlate, regress
-│   ├── result.py            # Result, staleness, timing (specified before/after data)
-│   └── fingerprint.py
-├── stats/                   # array-level engine                                     (done)
-│   ├── hypothesis.py, effect_sizes.py, bootstrap.py, correction.py, ess.py
-│   ├── cluster.py           # 1-D cluster permutation, paired and independent (own implementation)
-│   └── regression.py        # OLS with SEs, t, p, R², standardized betas
-├── plot/                    # draws values and Results (matplotlib/seaborn)
-├── io/
-│   ├── _atomic.py           # atomic_replace                                         (done)
-│   └── syn.py               # .syn folder / zip: manifest, study.json, Parquet tables, results
-└── datasets/                # toy studies, one per study type in DESIGN §6
+├── __init__.py              # Study, concat, load, peek, __version__
+├── _utils.py
+├── engine/                  # array maths (was stats/)
+│   ├── hypothesis.py, effect_sizes.py, intervals.py, bootstrap.py, correction.py, ess.py, cluster.py
+├── study/                   # info, protocol, units, variables, values, attachments, reduce, study
+├── io/                      # _atomic, syn
+├── datasets/                # toy studies with planted effects
+├── questions/
+│   ├── base.py              # Question, common fields, to_dict/from_dict, lazy design/data
+│   ├── resolve.py           # subset → reduce → design → analysis table
+│   ├── design.py            # Design (read-only description) + requirement checks
+│   ├── fingerprint.py       # data_key
+│   ├── compare.py, compare_along.py, distribution.py
+├── estimates/               # registry.py, run.py
+├── hypotheses/              # registry.py, run.py
+├── results/                 # base.py, pairwise.py, omnibus.py, cluster.py, normality.py, describe.py, estimate.py
+└── plot/                    # accessor.py, figure.py, _data.py, _draw.py, style.py
 ```
 
-Rule for every step: tests with it, `pytest` + `ruff` green before moving on.
+## Tutorials
+
+| Notebook | Created in | Extended in |
+|---|---|---|
+| `00_setup` | 8 | whenever installation changes (PyPI release in 16) |
+| `01_quickstart` | 6b | 10, 12, 14 (always the shortest path to a first result) |
+| `02_units_and_variables` | 6b | 8 (replicate variables) |
+| `03_adding_values` | 6b | — |
+| `04_selecting_and_reshaping` | 6b | 8 (`table(reduce=...)`) |
+| `05_save_and_share` | 6b | 13 (pre-specified questions in `.syn`) |
+| `06_array_statistics` | 7 | — (the engine, usable without a study) |
+| `07_toy_studies` | 9 | — |
+| `08_questions` | 10 | 11, 12 |
+| `09_estimates` | 11 | — |
+| `10_tests_and_corrections` | 12 | — |
+| `11_comparing_along_a_dimension` | 12 | 14 |
+| `12_preregistration` | 13 | — |
+| `13_plotting` | 14 | — |
+
+## Done
+
+- [x] 0. Scaffolding: pyproject, ruff, pytest, CI (3.10–3.13)
+- [x] 1. Array statistics: paired / independent / omnibus / normality tests, effect sizes, bootstrap CIs,
+      correction, effective sample size
+- [x] 2. Study shell: `StudyInfo`, `Person`, `Protocol`
+- [x] 3. Units and hierarchy: levels as a DAG, shorthand parser, unit id tables, path resolution
+- [x] 4. Variables: `Dim`, `Variable`, `VariableDictionary`, inference, strict validation
+- [x] 5. Values: `add`, `add_units`, views (`to_df`, `table`, `describe`), `select`/`drop`/`copy`/`rename`/`concat`
+- [x] 6. Storage: `.syn` folder / zip, atomic save, partial load, `peek`, attachments
 
 ## Steps
 
-### 0. Scaffolding — done
-- [x] pyproject (hatchling, src layout), ruff, pytest, MIT license, CI (3.10–3.13)
+### 6b. Tutorial backfill
+- [x] `tutorials/` folder, `tutorials/README.md`, `ipykernel` in the dev extra if `nbmake` needs it
+- [x] Notebooks 01–05 for what steps 2–6 built (study, units, variables, values, views, save/load)
+- **Tests:** the five notebooks run under `pytest --nbmake tutorials`; CI already runs them.
+- **Tutorial:** 01–05 created.
 
-### 1. Array statistics engine — done
-- [x] hypothesis tests: paired (wilcoxon, ttest, ttest_ess), independent (mannwhitneyu, ttest, welch),
-      normality, omnibus paired (friedman, rm_anova) and independent (kruskal, anova), `alternative=`
-- [x] effect sizes (d, g, dz, rank-biserial, CLES, W, eta², partial eta², epsilon²), bootstrap CIs
-- [x] multiple-comparison correction (none, bonferroni, holm, BH, BY), effective sample size
-- [x] `atomic_replace`, JSON / filter helpers
+### 7. Engine (array layer)
+- [x] Rename `stats/` → `engine/` (imports, tests, ARCHITECTURE.md)
+- [x] Tests: `offset` on paired / independent tests; Wilcoxon `zero_method`; exact McNemar
+- [x] Estimators as functions: `mean_diff`, `hodges_lehmann`, `hedges_gz`, `prop_diff`, `odds_ratio`
+      (one signature per family: one-sample, paired, independent)
+- [x] `intervals.py`: analytic CIs — t (with optional n_eff), signed-rank (HL), Mann–Whitney (HL),
+      exact binomial (median), Wilson (proportion), Newcombe (paired proportion difference), odds ratio
+- [x] `bootstrap.py`: draws for any estimator (paired / independent), percentile / basic / BCa intervals,
+      bootstrap p-value consistent with the interval, bias diagnostics (`bias`, `se`, `bias_se_ratio`, `z0`),
+      jackknife acceleration from given values; accept pre-computed draws
+- [x] `cluster.py`: 1-D cluster permutation, paired (sign flips) and independent (label shuffles)
+- Reference: mindmap `core/stats.py` (`paired_test`, `estimate`, `bootstrap_*`), `analysis/stats.py`
+- **Tests:** offset tests against SciPy on shifted data; `zero_method` against `scipy.stats.wilcoxon`;
+  McNemar against the exact binomial; each analytic interval against a textbook or R value; coverage of
+  intervals on simulated data (`slow`); bootstrap p < alpha exactly when the interval excludes the null;
+  basic = reflected percentile; cluster permutation by exact enumeration on tiny inputs and on a planted
+  effect; existing `test_stats_*` files renamed `test_engine_*`.
+- **Tutorial:** create `06_array_statistics` (tests, estimators with intervals, bootstrap, correction on
+  plain arrays).
 
-### 2. Study shell: identity and protocol — done
-- [x] `StudyInfo` (+ `Person`) and `Protocol` as dataclasses with validation and `to_dict` / `from_dict`
-- [x] `Study(title, ...)` holding `info`, `protocol`, `units`, `variables`, empty value store, `analyses`,
-      `results`, `attachments`; `__repr__`
+### 8. Study additions
+- [x] `Dim.kind` (`None` | `"replicate"` | `"jackknife"`) and `Variable.replicates_of`, with validation
+      (same level and dims as the replicated variable + one replicate dimension); round-trip in `.syn`
+- [x] Join a variable through the hierarchy for an analysis table (`by` at a higher or crossed level),
+      reusing `UnitHierarchy.path`
+- [x] `study/reduce.py`: reducers (`mean`, `median`, `sum`, `count`, `slope`, `auc`, `first`, `last`, `at`)
+      over dimensions and unit levels; `table(..., reduce=...)` for array variables (moved from step 5)
+- **Tests:** replicate validation errors (wrong level, missing or extra dims, unknown `replicates_of`);
+  `.syn` round trip with replicates; joins on nested and crossed hierarchies, several paths raise; each
+  reducer on ragged coordinates and NaN; `slope`/`auc` against NumPy.
+- **Tutorial:** extend `02` (replicate variables) and `04` (`table(reduce=...)`).
 
-### 3. Units and hierarchy — done
-- [x] `Level` (name, parents, description); hierarchy as a DAG (several parents = crossing); cycle check
-- [x] Shorthand parser: `"site > subject > session"`, `"trial < subject * stimulus"`
-- [x] Unit id tables: ids as given, may repeat under different parents; internal unique key from the
-      parent path; lookups both ways (unit → parents / ancestors, parent → children)
-- [x] `units.add_units(level, df)`: ids + parent ids (attribute columns: `study.add_units`, step 5)
-- [x] Path resolution between levels (exactly one path → resolved, several → error naming them)
+### 9. Toy studies (`synaptome.datasets`)
+- [ ] One generator per study type in DESIGN §13 with planted effects: case-control, crossover,
+      longitudinal two groups, simulation benchmark (with replicate variable), timepoint pairing,
+      repeated trials, crossed subjects × stimuli
+- [ ] Seeded, documented (planted effects listed in each docstring), small by default, size parameters
+- **Tests:** each generator is deterministic for a seed, valid (definitions, units), and saves/loads;
+  planted means and differences recovered within tolerance by plain pandas.
+- **Tutorial:** create `07_toy_studies`; switch notebooks 01–06 to toy data where it simplifies them.
 
-### 4. Variables (data dictionary) — done
-- [x] `Dim` and `Variable` (all fields of DESIGN §3.4, `allowed` split into `categories` + `range`),
-      `VariableDictionary` (checks levels exist; no name clashes between levels, variables and dimensions)
-- [x] Inference from first values (dtype; scale only when unambiguous), marked `inferred`
-- [x] Strict validation of values (dtype, category, range) and of dimensions, errors naming the problem
-      (unknown units and showing inferred definitions happen in `study.add`, step 5)
+### 10. Questions
+- [ ] `Question` base: `title`, `description`, `outcome`, `subset`, `reduce`, `unit`, `status`,
+      `specified_at`; `to_dict` / `from_dict`; `study.question(spec)`
+- [ ] `resolve.py`: subset → reduce → paired/independent from where `by` lives → analysis table with
+      per-pair complete cases; ordered-dimension units
+- [ ] `Design` + guard rails (DESIGN §5.4): pseudo-replication, unknown groups, `along` checks
+- [ ] `fingerprint.py`: `data_key` of the resolved table + definitions; `study.verify(...)` hook
+- [ ] `Compare` (`by`, `reference` / `pairs`, `higher_is_better`), `CompareAlong` (`along`), `Distribution`
+- [ ] Entry points `study.compare`, `study.compare_along`, `study.distribution`
+- **Tests:** design detection on every toy study (paired vs independent as DESIGN §13 says); analysis
+  table equals a hand-built pandas table; per-pair complete cases; each guard rail raises; `data_key`
+  unchanged by row order or unrelated variables, changed by any value or definition it read;
+  `to_dict`/`from_dict` round trip rebuilds the same data.
+- **Tutorial:** create `08_questions`; extend `01_quickstart` with a first question.
 
-### 5. Values — done
-- [x] `study.add(name, data, ...)`: long DataFrame input (unit id columns, dim columns, value column) and
-      array input for one unit (`study.add("erp", arr, subject="s01", trial=3, time=t)`); definitions
-      inferred on first values with one `InferenceNotice`; strict validation afterwards; rolled back on error
-- [x] `study.add_units(level, df)`: ids + parent ids; extra columns stored as scalar variables at that level
-- [x] Units created by the first data of a level; afterwards unknown ids raise (`create_units=True` to allow)
-- [x] Explicit missing values; replace requires `overwrite=True`; `added_at` per variable; definition
-      changes re-checked against stored values
-- [x] Views: `to_df(variable, with_=[...] | True)` joining variables from the same level or above;
-      `table(level)` wide, one row per unit (scalar variables); `describe()`
-- [x] Manipulation (each returns a new study): `select` / `drop` (variables, units, `where`, coordinates),
-      `copy`, `rename` (variables, dimensions), `syn.concat` (compatible studies)
-- [ ] Moved to step 8: `table(..., reduce=...)` for array variables and variables below the level
+### 11. Estimates and results base
+- [ ] `results/base.py`: question, method + settings, table, `data_key`, `computed_at`, versions, timing,
+      `repr`, `save` / `load`
+- [ ] `estimates/registry.py`: one entry per estimator (`requires`, analytic interval or none)
+- [ ] `estimates/run.py`: `q.estimate(name, ci=..., level=..., n_boot=..., seed=..., interval=...,
+      replicates=...)` → `EstimateResult` (per group or per pair), registered replicates read through the
+      question
+- [ ] `EstimateResult.vs()`; `study.verify(result)`
+- **Tests:** every estimator equals the engine on the question's table; design-incompatible estimators
+  raise; replicate draws used when present; `vs()` orientation (sign, CI bounds swapped, CLES 1−x, OR 1/x);
+  `verify` true on unchanged data, false after `add(..., overwrite=True)`; result save/load round trip.
+- **Tutorial:** create `09_estimates`; extend `08_questions` (one question, several estimates).
 
-### 6. Storage: `.syn`
-- [ ] Writer/reader for the layout in DESIGN §4 (manifest, study.json, units/*.parquet,
-      values/*.parquet with the definition in the Parquet metadata, analyses, results, attachments)
-- [ ] Folder or zip chosen by suffix; `load(path, variables=[...])` partial; `peek` reads the manifest only
-- [ ] Atomic save (write elsewhere, swap in), `overwrite` protection
-- [ ] Round-trip tests (all dtypes, NaN, ragged coords, crossed levels, repeated ids, unicode names, empty
-      study) + "opens with plain `pandas.read_parquet`" test
+### 12. Tests and their results
+- [ ] `hypotheses/registry.py`: entries for the tests of DESIGN §6 (`answers`, `requires`, `params`,
+      `effect_sizes`, `result`)
+- [ ] `hypotheses/run.py`: `q.test(name, **params, effect_sizes=..., correction="holm", alpha=0.05)`;
+      requirement checks with clear errors; serial-correlation warning; effect sizes through `estimates/`
+- [ ] `PairwiseResult` (`correct`, `vs`, `differences`, `draws`), `OmnibusResult`, `NormalityResult`,
+      `DescribeResult`, `ClusterResult` (`correct(family=)`, per-pair verdict)
+- Reference: mindmap `metric/results.py` (`PairwiseResult.vs`, `ClusterResult.correct`), `metric/stat.py`
+- **Tests:** each test equals the engine on the question's table; incompatible test / effect size
+  combinations raise; warning on ordered-unit pairing; a test's effect size equals the standalone estimate;
+  `correct` matches `engine.correct_pvalues` and leaves the original untouched; cluster families; planted
+  toy effects found, nulls not.
+- **Tutorial:** create `10_tests_and_corrections` and `11_comparing_along_a_dimension`; extend `01`
+  (first test) and `08` (one question, several tests).
 
-### 7. Toy studies (`synaptome.datasets`)
-- [ ] One generator per study type, with planted effects as ground truth: case-control, crossover,
-      longitudinal two groups, repeated trials (ERP-like), crossed subjects × stimuli, simulation benchmark
-- [ ] Seeded and documented; used by every later test and tutorial
+### 13. Protocol and storage of questions
+- [ ] `protocol.add_question(q, status=...)`, `protocol.questions[title]` rebuilt on the study
+- [ ] `.syn`: `questions/<title>.json`; format version bump; round-trip tests
+- [ ] Timing report on results (`before data` / `after data`)
+- **Tests:** questions survive save/load and give the same `data_key`; duplicate titles raise; older
+  format still loads; timing "before data" when the question precedes the values, "after data" otherwise.
+- **Tutorial:** create `12_preregistration`; extend `05_save_and_share`.
 
-### 8. Analyses and results
-- [ ] `Analysis` specification (DESIGN §3.7), JSON round-trip, validation against the study's dictionary
-- [ ] Resolution: subset → reduce (dimensions and unit levels) → the analysis table; paired vs independent
-      from where the exposure lives; covariates joined through the hierarchy
-- [ ] Data fingerprint of exactly the values read; `Result` (DESIGN §3.8) with staleness and the
-      specified-before/after-data report; latest result only; reuse when the fingerprint is unchanged
-- [ ] `study.run(name)`, `protocol.add_analysis`, shortcuts that record exploratory analyses
+### 14. Plots
+- [ ] `figure.py` (`Plot`), `style.py` (font size, stable group → colour mapping), `_draw.py`, `_data.py`
+- [ ] Data views: box, violin, bar, point, strip, line, scatter, distribution, histogram
+- [ ] Result views: comparison, differences, along, estimate, normality, omnibus; `annotate=`;
+      verification before drawing
+- Reference: mindmap `metric/plot.py`, `_draw.py`, `_plotdata.py`
+- **Tests:** every view runs on toy data and returns a `Plot` whose `data` holds the numbers drawn;
+  result views refuse a stale result; brackets only on significant pairs; colours stable across figures;
+  a few image baselines with `pytest-mpl`.
+- **Tutorial:** create `13_plotting`; add figures to `01`, `10` and `11`.
 
-### 9. Methods
-- [ ] `describe`, `normality`
-- [ ] `compare`: 2 or k levels, paired or independent, parametric or not; effect sizes + bootstrap CIs;
-      correction across pairs
-- [ ] `stats/cluster.py` + `compare_along`: 1-D cluster permutation, paired (sign flips) and independent
-      (label shuffles); checked by exact enumeration on tiny cases and on planted toy effects
-- [ ] `stats/regression.py` + `regress`, `correlate`: OLS with dummy coding, CIs, standardized betas;
-      checked against the analytic solution and against `compare` for one binary predictor
-
-### 10. Plots
-- [ ] Style: theme, stable level → colour mapping across figures
-- [ ] Values: distributions per group (box / violin / points), paired lines, curves with mean ± CI,
-      scatter with fit, heatmap
-- [ ] Results: significance annotations, significant clusters shaded, forest plot of effect sizes,
-      regression coefficients
-- [ ] Every function returns `(fig, ax)` and accepts `ax=`; smoke tests + a few image baselines
-
-### 11. Docs and tutorials
+### 15. Docs
 - [ ] README quickstart (level 0 in 10 lines)
-- [ ] Tutorials, each on a toy study: 01 quickstart, 02 units & variables, 03 adding and validating values,
-      04 selecting and reshaping, 05 save & share, 06 analyses & results, 07 comparing along a dimension,
-      08 regression, 09 plotting
-- [ ] mkdocs site: concepts (the nine components, units vs dimensions, roles on analyses), API reference
-- [ ] CHANGELOG, CONTRIBUTING
+- [ ] mkdocs site: concepts (layers, units vs dimensions, questions vs results), API reference, tutorials
+      rendered with `mkdocs-jupyter`
+- [ ] ARCHITECTURE.md full review, CHANGELOG, CONTRIBUTING
+- **Tests:** `mkdocs build --strict` passes.
+- **Tutorial:** full read-through of 01–13 for consistency.
 
-### 12. Release
+### 16. Release
 - [ ] v0.1.0 on PyPI (trusted publishing via GitHub Actions)
 
 ## Later (optional)
-- Custom analysis methods by importable dotted path or registered by name
-- Lock on pre-specified analyses once results exist (recorded explicit unlock)
-- Storing rendered figures in results
-- Measurement kinds: matrices (pairwise), predictions (y_true / y_pred), events
-- Mixed models (statsmodels as an optional extra), e.g. for crossed subjects × stimuli
-- Frictionless `datapackage.json` export for data deposits
+See DESIGN §15: `Associate` (correlation, OLS), mixed models, custom registry entries, locking
+pre-specified questions, measurement kinds, power simulation, Frictionless export.

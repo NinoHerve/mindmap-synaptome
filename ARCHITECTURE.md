@@ -1,0 +1,214 @@
+# Architecture — synaptome
+
+> synaptome is a Python library that keeps a research study's analysis-ready data in one portable object: who
+> ran it and how (identity, protocol), which units were observed (a hierarchy such as `site > subject > session`),
+> what each variable means (a strict data dictionary), and the values themselves. A `Study` can be saved as an
+> open `.syn` file (Parquet + JSON) and handed to a collaborator. A separate, array-level statistics engine
+> (`engine/`) provides the tests, estimators, confidence intervals, bootstrap, corrections and cluster
+> permutation that analyses will use. Questions, estimates, tests, results and plots are designed
+> (`DESIGN.md`) and have placeholder packages, but are not built yet.
+
+## 1. Big picture
+
+```mermaid
+flowchart LR
+    user([User code / notebook])
+    study[Study<br/>study/study.py]
+    units[UnitHierarchy<br/>study/units.py]
+    vars[VariableDictionary<br/>study/variables.py]
+    store[ValueStore<br/>study/values.py]
+    meta[StudyInfo · Protocol · Attachments]
+    syn[(.syn folder / zip<br/>io/syn.py)]
+    engine[engine/<br/>plain arrays]
+
+    user -->|add, add_units, to_df, select| study
+    study --> units
+    study --> vars
+    study --> store
+    study --> meta
+    study <-->|save / load / peek| syn
+    user -.->|arrays from to_df| engine
+```
+
+`Study` is the only object users normally touch. It owns four parts that know nothing about each other's
+internals: the unit hierarchy, the variable dictionary, the value store, and descriptive metadata. `io/syn.py`
+reads and writes the whole thing. `engine/` is standalone. It works on NumPy arrays, and nothing in `study/`
+calls it yet.
+
+## 2. Components
+
+| Component | Path | Responsibility | Talks to |
+|---|---|---|---|
+| Public API | `src/synaptome/__init__.py` | Exports `Study`, `concat`, `load`, `peek`, `InferenceNotice` | `study`, `io` |
+| Study | `src/synaptome/study/study.py` | Container; `add`/`add_units`, views (`to_df`, `table`, `describe`, with `reduce=` and joins up the hierarchy), manipulation (`select`, `drop`, `rename`, `copy`, `concat`), `save` | all of `study/`, `io/syn.py` |
+| Reducers | `src/synaptome/study/reduce.py` | `parse_reduce`, `reduce_dim`, `reduce_level`: named reductions (`mean` … `slope`, `auc`, `("at", c)`) on long tables | — |
+| Unit hierarchy | `src/synaptome/study/units.py` | Levels as a DAG (nesting and crossing), shorthand parser (`"a > b"`, `"t < s * x"`), unit id tables, internal unit keys, path resolution between levels | — |
+| Variable dictionary | `src/synaptome/study/variables.py` | `Dim` (with `kind` for replicate axes), `Variable` (with `replicates_of`), `VariableDictionary`: definitions, inference from first values, strict validation, replicate links | `units` (level names) |
+| Value store | `src/synaptome/study/values.py` | One long table per variable (`_uid`, dimension columns, `value`); `InferenceNotice` | — |
+| Identity & plan | `src/synaptome/study/info.py`, `protocol.py` | `StudyInfo`/`Person`, `Protocol`/`Arm` dataclasses with `to_dict`/`from_dict` | — |
+| Attachments | `src/synaptome/study/attachments.py` | Embedded files or path references, both with SHA-256 checksums | — |
+| Storage | `src/synaptome/io/syn.py` | `.syn` writer/reader, `peek`, partial `load(variables=...)` | `study/*` |
+| Atomic writes | `src/synaptome/io/_atomic.py` | `atomic_replace`: write elsewhere, then swap in | — |
+| Engine | `src/synaptome/engine/` | Hypothesis tests, estimators and effect sizes, analytic and bootstrap intervals, p-value correction, effective sample size, cluster permutation | NumPy/SciPy only |
+| Helpers | `src/synaptome/_utils.py` | JSON-safe conversion, filter freezing/serialization | — |
+
+### Engine files
+
+| File | Contents |
+|---|---|
+| `engine/hypothesis.py` | `StatResult`; `paired_test` (Wilcoxon with `zero_method`, t, t with effective n, exact McNemar), `independent_test` (Mann-Whitney, Student, Welch), both with `offset`; `normality`, `omnibus_paired`, `omnibus_independent` |
+| `engine/effect_sizes.py` | Estimators: `mean_diff`, `hodges_lehmann`, `prop_diff`, `odds_ratio`; Cohen's d/dz, Hedges' g/gz, CLES, rank-biserial, Kendall's W, η², partial η² (RM), ε² |
+| `engine/intervals.py` | Analytic CIs: t (optional n_eff), Welch, signed-rank and Mann-Whitney (Hodges-Lehmann), exact binomial (median), Wilson, Newcombe, odds ratio |
+| `engine/bootstrap.py` | `bootstrap_draws`, `bootstrap_interval` (percentile, basic, BCa), `bootstrap_pvalue` (matches the interval), `bootstrap_bias`, jackknife acceleration, `bootstrap_ci` (one call, accepts pre-computed draws) |
+| `engine/correction.py` | `correct_pvalues` (none, Bonferroni, Holm, BH, BY) |
+| `engine/ess.py` | `effective_sample_size` for serially correlated samples |
+| `engine/cluster.py` | `cluster_permutation` (1-D, paired sign flips or independent label shuffles, exact enumeration when small) → `ClusterStatResult` |
+
+Each estimator follows one signature per family: one sample `f(x)`, paired `f(x, y, paired=True)` (or
+`f(x, y)` for paired-only estimators), independent `f(a, b)`. Positive always means the first sample is
+larger. Placeholder packages for the later layers (`questions/`, `estimates/`, `hypotheses/`, `results/`,
+`plot/`, `datasets/`) hold only a docstring naming the step that builds them.
+
+## 3. Main flow: adding values, then saving
+
+1. **`study.add("weight", df)`** (`study/study.py`). The input is either a long DataFrame (unit id columns,
+   dimension columns, value column) or an array for one unit, with ids and coordinates passed as keywords
+   (converted by `_array_to_frame`).
+2. **Level and dimensions.** If the variable is new, its level comes from the id columns
+   (`_infer_level`) and its dimensions from the remaining columns. `Variable.infer` (`study/variables.py`)
+   guesses the dtype, and an `InferenceNotice` warning shows the definition. If the variable already
+   exists, the given dimensions are checked against its definition.
+3. **Validation.** `Variable.validate` checks dtype, categories and range. `study.add` itself rejects
+   missing coordinates and duplicate addresses.
+4. **Units.** The first data that mentions a level creates that level's units. Afterwards, unknown ids
+   raise unless `create_units=True`. `UnitHierarchy.lookup` turns the id columns into internal `_uid`s.
+5. **Storage.** `ValueStore.put` (`study/values.py`) appends the rows. Writing to an address that already
+   holds a value raises unless `overwrite=True`.
+6. **Rollback.** On any error, the unit tables are restored from a snapshot and a newly inferred
+   definition is dropped, so a failed `add` leaves the study unchanged.
+7. **`study.save("trial.syn")`** → `io/syn.save`. `_write_tree` writes the files listed below into a
+   temporary folder, which is then zipped (path ends in `.syn`) or renamed into place. Only an existing
+   synaptome save is ever overwritten.
+   - `units/<level>.parquet`
+   - `values/<variable>.parquet`, each carrying its variable definition in Parquet metadata
+   - `study.json` (info, protocol, levels, dictionary)
+   - `manifest.json`
+8. **`syn.load(path)`** reverses this. It rebuilds levels, units and definitions, then replays the values
+   through `study.add(..., create_units=False)`, so hand-edited files are validated again.
+
+## 4. Data model
+
+```mermaid
+erDiagram
+    Study ||--|| StudyInfo : info
+    Study ||--|| Protocol : protocol
+    Study ||--|| UnitHierarchy : units
+    UnitHierarchy ||--|{ Level : levels
+    Level }o--o{ Level : "parents (DAG)"
+    Study ||--|| VariableDictionary : variables
+    VariableDictionary ||--o{ Variable : defines
+    Variable }o--|| Level : "attached to"
+    Variable ||--o{ Dim : "shape"
+    Variable |o--o{ Variable : "replicates_of"
+    Variable ||--o{ Value : "observed as"
+    Study ||--o{ Attachment : attachments
+```
+
+A value's address is *(unit at the variable's level, a coordinate on each dimension)*. Unit attributes such as
+group, age and sex are not a separate concept. `add_units` stores them as scalar variables at that level.
+
+## 5. Where do I change X?
+
+- **Add a variable field** (e.g. a new metadata key) → `Variable` in `study/variables.py`. It must also
+  round-trip through `to_dict`/`from_dict`.
+- **Change what counts as a valid value** → `Variable.validate` and the `_to_*` converters in
+  `study/variables.py`.
+- **Change dtype or level inference** → `_infer_dtype` in `study/variables.py`, `Study._infer_level` in
+  `study/study.py`.
+- **Change the level shorthand or hierarchy rules** → `UnitHierarchy.define` / `add_level` / `paths` in
+  `study/units.py`.
+- **Add a view or manipulation** (`to_df`, `table`, `select`, …) → `study/study.py`.
+- **Add a reducer** → `REDUCERS` and `reduce_dim` in `study/reduce.py` (and `LEVEL_REDUCERS` if it makes
+  sense for unordered units).
+- **Change how levels are reduced or joined** → `Study._reduce_frame`, `_reduction_chain`, `_join` in
+  `study/study.py`.
+- **Change replicate rules** → `Variable.__post_init__` and `_check_replicate` in `study/variables.py`;
+  dependents are guarded in `VariableDictionary.update` / `remove`.
+- **Change the on-disk format** → `io/syn.py` (`_write_tree`, `load`). Bump `FORMAT_VERSION` when old
+  readers would misread the files.
+- **Add a statistical test or estimator** → `engine/hypothesis.py` or `engine/effect_sizes.py`; an analytic
+  interval → `engine/intervals.py`. Export it in `engine/__init__.py`.
+- **Change how bootstrap intervals or p-values are read from draws** → `engine/bootstrap.py`
+  (`bootstrap_interval` and `bootstrap_pvalue` must stay consistent with each other).
+- **Add a study-level field** (ethics, funding, …) → `study/info.py` or `study/protocol.py`.
+- **Change a public API used in a tutorial** → update the notebook in `tutorials/` in the same change.
+  Notebooks are committed without outputs; `tutorials/README.md` lists them in order.
+
+## 6. Key decisions
+
+- **Definitions are separate from values.** A variable is defined once and observed many times, which
+  makes strict validation possible.
+- **Validation is strict after the first values.** Inference makes quick work easy, and strictness
+  afterwards catches typos in ids and categories.
+- **Within-unit factors are dimensions, between-unit factors are variables.** Analyses can then tell
+  paired from independent data without being told.
+- **Repetitions are unit levels.** Trials, seeds and folds go in the unit hierarchy, not in dimensions,
+  so collapsing them is an explicit step.
+- **The hierarchy is a DAG, not a tree.** This is needed for crossed designs (`trial < subject * stimulus`).
+- **Ids are stored as given and made unique internally.** "Trial 1" can repeat under every subject.
+- **Storage is Parquet + JSON.** Any Parquet reader (pandas, R, DuckDB) can open the data without
+  synaptome.
+- **Saves are atomic, and only synaptome saves are overwritten.** A crash or a typo'd path can't
+  destroy data.
+- **`engine/` works on arrays and does not depend on `Study`.** It is testable on its own and reusable
+  outside the study model. It needs no MNE: the cluster permutation is plain NumPy/SciPy.
+- **A test's `offset` moves only the p-value.** Effect sizes always describe the raw difference;
+  `alternative` stays two-sided unless asked.
+- **Reductions are explicit.** Views and questions never average repetitions silently: `table(level)`
+  refuses a variable with several values per unit until `reduce=` says how to collapse them.
+- **Joins only go up the hierarchy.** Each row then gets exactly one value; one-to-many relations must be
+  reduced first.
+- **Upstream resampling is a replicate variable, not a unit level.** Draws aren't independent units;
+  `replicates_of` links them to the variable they resample.
+- **synaptome never processes data.** Values arrive already derived; provenance is documented, not run.
+
+## 7. Glossary
+
+- **Level**: a kind of unit (`subject`, `session`, `trial`). Levels form a DAG through their parents.
+- **Unit**: one member of a level, with an id and links to its parents.
+- **Variable**: a defined quantity attached to one level, with a dtype, a scale and optional dimensions.
+- **Dimension (`Dim`)**: an ordered or within-unit axis of a variable (time, channel, condition). It is
+  not a unit level.
+- **Address**: (unit, coordinates). Exactly one value lives at each address.
+- **Replicate variable**: resampled values of another variable (`replicates_of`), with one extra dimension
+  of kind `replicate` (bootstrap draw) or `jackknife` (left-out unit).
+- **Reduction**: collapsing a dimension or a unit level to one value with a named reducer (`reduce=`).
+- **Inferred definition**: a definition guessed from the first values and flagged with `InferenceNotice`.
+- **`.syn`**: the storage layout, as a folder or an uncompressed zip.
+
+## 8. Testing strategy
+
+- Tests live in `tests/unit/test_<package>_<module>.py`, one file per module. Run them with `pytest`.
+  Warnings are errors (`filterwarnings = ["error"]` in `pyproject.toml`).
+- Lint and format with `ruff check .` and `ruff format --check .`.
+- CI (`.github/workflows/ci.yml`) runs lint, then the tests on Python 3.10–3.13 with coverage. It also
+  runs the tutorials (`tutorials/NN_topic.ipynb`) with `pytest --nbmake tutorials`. They double as
+  end-to-end checks of the public API.
+
+## 9. Further reading
+
+- `DESIGN.md`: the agreed model and API, including the planned analyses, results and plots.
+- `PLAN.md`: the build order. Steps 0–7 (everything described above) and 6b (tutorials) are done.
+- `tutorials/`: notebook 00 covers installation; 01–05 walk through the study, units, variables (including replicate variables),
+  values, views (including `reduce=`) and storage; 06 covers the engine on plain arrays.
+
+---
+<!-- architecture-skill metadata — keep at bottom; used by /architecture updates -->
+<details><summary>Doc metadata</summary>
+
+- project_type: library
+- sections: [big-picture, components, main-flow, data-model, where-to-change, decisions, glossary, testing, further-reading]
+- last_commit: d0bdf4845a59008cad8a2159f01a8c73ce90d4bc
+- last_updated: 2026-11-01
+- project_notes: Written against the working tree (steps 6–8 uncommitted). Questions, estimates, tests, results and plots exist only in DESIGN.md and as placeholder packages; describe them here once they are in code.
+</details>

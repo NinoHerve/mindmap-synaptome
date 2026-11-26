@@ -250,3 +250,118 @@ def test_repr(study):
     assert repr(study.variables) == "VariableDictionary(empty)"
     study.variables.define("rt", level="trial", unit="ms")
     assert repr(study.variables) == "VariableDictionary\n  rt: float (ms) @ trial"
+
+
+# -- Replicate variables ----------------------------------------------------------------
+
+
+def test_dim_kind():
+    assert Dim("draw", kind="replicate").kind == "replicate"
+    assert Dim.coerce({"name": "time", "unit": "s"}).kind is None  # files written before `kind`
+    with pytest.raises(ValueError, match="Unknown dimension kind 'bootstrap'"):
+        Dim("draw", kind="bootstrap")
+
+
+@pytest.mark.parametrize(
+    "kwargs, match",
+    [
+        ({"dims": [Dim("draw", kind="replicate")]}, "replicate dimension.*no `replicates_of`"),
+        ({"replicates_of": "acc"}, "exactly one dimension of kind"),
+        (
+            {"replicates_of": "acc", "dims": [Dim("b", kind="replicate"), Dim("j", kind="jackknife")]},
+            "exactly one dimension of kind",
+        ),
+        ({"replicates_of": "acc_boot", "dims": [Dim("draw", kind="replicate")]}, "can't replicate itself"),
+        (
+            {"replicates_of": "acc", "dims": [Dim("draw", kind="replicate")], "dtype": "category"},
+            "dtype must be float or int",
+        ),
+    ],
+)
+def test_invalid_replicate_definitions(kwargs, match):
+    with pytest.raises(ValueError, match=match):
+        Variable(name="acc_boot", level="run", **kwargs)
+
+
+@pytest.fixture
+def benchmark():
+    s = syn.Study()
+    s.units.define("region > run")
+    s.variables.define("accuracy", level="run", dims=["method"])
+    return s
+
+
+def test_replicate_variable(benchmark):
+    boot = benchmark.variables.define(
+        "accuracy_boot", level="run", dims=["method", Dim("draw", kind="replicate")], replicates_of="accuracy"
+    )
+    assert boot.replicate_dim.name == "draw"
+    assert benchmark.variables["accuracy"].replicate_dim is None
+    assert benchmark.variables.replicates("accuracy") == [boot]
+    jack = benchmark.variables.define(
+        "accuracy_jack",
+        level="run",
+        dims=[Dim("left_out", kind="jackknife"), "method"],
+        replicates_of="accuracy",
+    )
+    assert jack.replicate_dim.kind == "jackknife"
+    links = benchmark.variables.to_frame().set_index("name")["replicates_of"]
+    assert pd.isna(links["accuracy"])  # None with pandas 2, NaN with pandas 3's string dtype
+    assert links[["accuracy_boot", "accuracy_jack"]].tolist() == ["accuracy", "accuracy"]
+
+
+DRAW = Dim("draw", kind="replicate")
+
+
+@pytest.mark.parametrize(
+    "kwargs, error, match",
+    [
+        ({"replicates_of": "precision"}, KeyError, "unknown variable 'precision'. Define 'precision' first"),
+        ({"level": "region"}, ValueError, "at level 'region', but .* 'accuracy', is at level 'run'"),
+        ({"dims": [DRAW]}, ValueError, r"missing \['method'\], unexpected \[\]"),
+        ({"dims": ["method", "snr", DRAW]}, ValueError, r"missing \[\], unexpected \['snr'\]"),
+    ],
+)
+def test_replicate_must_fit_its_variable(benchmark, kwargs, error, match):
+    fields = {"level": "run", "dims": ["method", DRAW], "replicates_of": "accuracy", **kwargs}
+    with pytest.raises(error, match=match):
+        benchmark.variables.define("accuracy_boot", **fields)
+
+
+def test_no_replicate_of_a_replicate(benchmark):
+    benchmark.variables.define(
+        "accuracy_boot", level="run", dims=["method", Dim("draw", kind="replicate")], replicates_of="accuracy"
+    )
+    with pytest.raises(ValueError, match="itself a replicate of 'accuracy'"):
+        benchmark.variables.define(
+            "boot_boot",
+            level="run",
+            dims=["method", Dim("draw", kind="replicate")],
+            replicates_of="accuracy_boot",
+        )
+
+
+def test_replicated_variable_is_protected(benchmark):
+    benchmark.variables.define(
+        "accuracy_boot", level="run", dims=["method", Dim("draw", kind="replicate")], replicates_of="accuracy"
+    )
+    with pytest.raises(ValueError, match=r"Can't remove 'accuracy': \['accuracy_boot'\] replicate it"):
+        benchmark.variables.remove("accuracy")
+    with pytest.raises(ValueError, match=r"dimensions of 'accuracy' plus 'draw'"):
+        benchmark.variables.update("accuracy", dims=["method", "snr"])
+    with pytest.raises(ValueError, match="is at level 'run', but"):
+        benchmark.variables.update("accuracy", level="region")
+    benchmark.variables.update("accuracy", unit="%")  # other fields are free
+    benchmark.variables.remove("accuracy_boot")
+    benchmark.variables.remove("accuracy")
+
+
+def test_replicate_round_trip_through_json(benchmark):
+    benchmark.variables.define(
+        "accuracy_boot", level="run", dims=["method", Dim("draw", kind="replicate")], replicates_of="accuracy"
+    )
+    data = json.loads(json.dumps(benchmark.variables.to_list()))
+    assert data[1]["dims"][1]["kind"] == "replicate"
+    assert [Variable.from_dict(d) for d in data] == [benchmark.variables[n] for n in benchmark.variables]
+    old = {k: v for k, v in data[0].items() if k != "replicates_of"}  # written before `replicates_of`
+    assert Variable.from_dict(old) == benchmark.variables["accuracy"]

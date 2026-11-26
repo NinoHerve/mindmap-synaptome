@@ -1,0 +1,27 @@
+# Tutorials
+
+Jupyter notebooks that teach synaptome step by step, for researchers who know pandas. Read them in order;
+each one says at the top what you need to know first.
+
+**First time?** [00 · Setup](00_setup.ipynb) shows how to install synaptome and Jupyter with conda, venv
+or uv. In short, from the repository folder, in an environment of your own:
+
+```bash
+pip install -e . jupyterlab
+jupyter lab tutorials
+```
+
+To check that every notebook runs (as CI does): `pip install -e ".[dev]"`, then `pytest --nbmake tutorials`.
+
+| # | Notebook | What you will learn |
+|---|---|---|
+| 00 | [Setup](00_setup.ipynb) | Installing synaptome and Jupyter (conda, venv or uv) and checking that it works |
+| 01 | [Quickstart](01_quickstart.ipynb) | From a DataFrame to a saved study in a few lines |
+| 02 | [Units and variables](02_units_and_variables.ipynb) | Levels of units (nested and crossed), units vs dimensions, defining variables, replicate variables |
+| 03 | [Adding values](03_adding_values.ipynb) | Tables, arrays and single values; unknown ids, overwrites, failed additions |
+| 04 | [Selecting and reshaping](04_selecting_and_reshaping.ipynb) | Views as DataFrames; reducing curves and repetitions (`reduce=`); `select`, `drop`, `rename`, `copy`, `concat` |
+| 05 | [Save and share](05_save_and_share.ipynb) | Identity, protocol, attachments; `.syn` files, `peek`, partial loading |
+| 06 | [Array statistics](06_array_statistics.ipynb) | Tests with margins, estimates and intervals, bootstrap, correction, cluster permutation on plain arrays |
+
+Coming with later releases: toy studies, questions, estimates, tests and corrections,
+comparing along a dimension, pre-registration, and plotting.

@@ -4,7 +4,7 @@ independent), normality, and omnibus tests across several groups.
 
 Every function returns a `StatResult` holding the statistic, p-value, sample
 sizes and, where one goes naturally with the test, an effect size. Effect
-sizes follow `synaptome.stats.effect_sizes`' convention: positive means the
+sizes follow `synaptome.engine.effect_sizes`' convention: positive means the
 first sample is larger.
 
 NaNs are dropped first (whole pairs/rows for matched data). Samples too small
@@ -38,7 +38,7 @@ __all__ = [
     "paired_test",
 ]
 
-PAIRED_TESTS = ("wilcoxon", "ttest", "ttest_ess")
+PAIRED_TESTS = ("wilcoxon", "ttest", "ttest_ess", "mcnemar")
 INDEPENDENT_TESTS = ("mannwhitneyu", "ttest", "welch")
 NORMALITY_TESTS = ("shapiro", "normaltest")
 OMNIBUS_PAIRED_TESTS = ("friedman", "rm_anova")
@@ -83,6 +83,13 @@ class StatResult:
 
     alternative: str
         `"two-sided"`, `"greater"` or `"less"`.
+
+    offset: float
+        The difference tested against: the null hypothesis is
+        `first - second = offset`.
+
+    zero_method: str | None
+        How the Wilcoxon test treated zero differences; `None` for other tests.
     """
 
     test: str
@@ -95,6 +102,8 @@ class StatResult:
     df: float | tuple[float, float] | None = None
     n_eff: float | None = None
     alternative: str = "two-sided"
+    offset: float = 0.0
+    zero_method: str | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -119,7 +128,12 @@ def _t_p_value(t: float, df: float, alternative: str) -> float:
 
 
 def paired_test(
-    x: ArrayLike, y: ArrayLike, test: str = "wilcoxon", alternative: str = "two-sided"
+    x: ArrayLike,
+    y: ArrayLike,
+    test: str = "wilcoxon",
+    alternative: str = "two-sided",
+    offset: float = 0.0,
+    zero_method: str | None = None,
 ) -> StatResult:
     """
     Compares two matched samples (`x[i]` and `y[i]` come from the same unit).
@@ -131,17 +145,35 @@ def paired_test(
 
     test: str, optional
         - `"wilcoxon"` (default): Wilcoxon signed-rank test, no normality
-          assumption. Zero differences are dropped (`n` counts the rest).
-          Effect size: matched-pairs rank-biserial correlation.
+          assumption. Effect size: matched-pairs rank-biserial correlation,
+          ranked with the same `zero_method`.
         - `"ttest"`: paired t-test. Effect size: Cohen's dz.
         - `"ttest_ess"`: paired t-test whose standard error and degrees of
           freedom use the effective sample size of the differences instead
           of `n` -- for pairs indexed by something with serial correlation
           (time points, neighbouring sensors). `x`/`y` must be in that true
           order. Effect size: Cohen's dz.
+        - `"mcnemar"`: exact McNemar test for a binary outcome coded 0/1.
+          Only discordant pairs carry information: `b` pairs with
+          `x = 1, y = 0` and `c` with `x = 0, y = 1`; under the null
+          `b ~ Binomial(b + c, 1/2)`. Statistic: `b`. p = 1 without discordant
+          pairs. Effect size: difference in proportions. No `offset`.
 
     alternative: str, optional
-        `"two-sided"` (default), `"greater"` (`x > y`) or `"less"`.
+        `"two-sided"` (default), `"greater"` (`x - y > offset`) or `"less"`.
+
+    offset: float, optional
+        The difference tested against (default 0): the null hypothesis is
+        `x - y = offset`, so `offset=0.1, alternative="greater"` asks whether
+        x beats y by more than 0.1. The test runs on `x - y - offset`; the
+        effect size always describes the raw `x - y`.
+
+    zero_method: str, optional
+        Wilcoxon only: what to do with pairs whose shifted difference is
+        exactly 0. `"wilcox"` (default) drops them (`n` counts the rest);
+        `"pratt"` ranks them and leaves their ranks out of both sums;
+        `"zsplit"` splits their ranks evenly between the sums. With
+        `"pratt"`/`"zsplit"`, `n` counts every pair.
 
     Returns
     -------
@@ -149,47 +181,57 @@ def paired_test(
     """
     _check_choice(test, PAIRED_TESTS, "paired test")
     _check_choice(alternative, ALTERNATIVES, "alternative")
+    if test == "wilcoxon":
+        zero_method = "wilcox" if zero_method is None else zero_method
+        es._check_zero_method(zero_method)
+    elif zero_method is not None:
+        raise ValueError(f"`zero_method` only applies to test='wilcoxon', not {test!r}. Remove it.")
+    offset = float(offset)
+    if test == "mcnemar":
+        if offset != 0:
+            raise ValueError("McNemar tests equal proportions and takes no `offset`. Remove it.")
+        es._check_binary(x, y)
     x, y = es._clean_pairs(x, y)
     if x.size == 0:
         raise ValueError("No complete pairs to compare.")
     diff = x - y
+    shifted = diff - offset
+    common = {"alternative": alternative, "offset": offset}
 
     if test == "wilcoxon":
-        nonzero = diff[diff != 0]
-        effect = es.rank_biserial(x, y, paired=True)
-        if nonzero.size == 0:
-            return StatResult(test, _NAN, _NAN, 0, effect, "rank_biserial", alternative=alternative)
-        res = stats.wilcoxon(nonzero, alternative=alternative)
+        effect = es.rank_biserial(x, y, paired=True, zero_method=zero_method)
+        nonzero = int(np.sum(shifted != 0))
+        n = nonzero if zero_method == "wilcox" else int(shifted.size)
+        if nonzero == 0:
+            return StatResult(test, _NAN, _NAN, n, effect, "rank_biserial", zero_method=zero_method, **common)
+        kept = shifted[shifted != 0] if zero_method == "wilcox" else shifted
+        res = stats.wilcoxon(kept, zero_method=zero_method, alternative=alternative)
         return StatResult(
             test,
             float(res.statistic),
             float(res.pvalue),
-            int(nonzero.size),
+            n,
             effect,
             "rank_biserial",
-            alternative=alternative,
+            zero_method=zero_method,
+            **common,
         )
+
+    if test == "mcnemar":
+        b, c = int(np.sum(diff > 0)), int(np.sum(diff < 0))
+        p = float(stats.binomtest(b, b + c, 0.5, alternative=alternative).pvalue) if b + c else 1.0
+        return StatResult(test, float(b), p, int(diff.size), es.prop_diff(x, y), "prop_diff", **common)
 
     n = diff.size
     effect = es.cohens_dz(diff)
-    n_eff = effective_sample_size(diff) if test == "ttest_ess" else None
+    n_eff = effective_sample_size(shifted) if test == "ttest_ess" else None
     n_used = n if n_eff is None else n_eff
-    sd = diff.std(ddof=1) if n > 1 else 0.0
+    sd = shifted.std(ddof=1) if n > 1 else 0.0
     df = max(n_used - 1, 1.0) if n_eff is not None else n - 1
 
     if n < 2 or sd == 0:
-        return StatResult(
-            test,
-            _NAN,
-            _NAN,
-            n,
-            effect,
-            "cohens_dz",
-            df=float(df),
-            n_eff=n_eff,
-            alternative=alternative,
-        )
-    t = float(diff.mean() / (sd / np.sqrt(n_used)))
+        return StatResult(test, _NAN, _NAN, n, effect, "cohens_dz", df=float(df), n_eff=n_eff, **common)
+    t = float(shifted.mean() / (sd / np.sqrt(n_used)))
     return StatResult(
         test,
         t,
@@ -199,12 +241,16 @@ def paired_test(
         "cohens_dz",
         df=float(df),
         n_eff=n_eff,
-        alternative=alternative,
+        **common,
     )
 
 
 def independent_test(
-    a: ArrayLike, b: ArrayLike, test: str = "mannwhitneyu", alternative: str = "two-sided"
+    a: ArrayLike,
+    b: ArrayLike,
+    test: str = "mannwhitneyu",
+    alternative: str = "two-sided",
+    offset: float = 0.0,
 ) -> StatResult:
     """
     Compares two independent samples (no correspondence between them; sizes
@@ -223,7 +269,13 @@ def independent_test(
         - `"welch"`: Welch's t-test (unequal variances). Effect size: Cohen's d.
 
     alternative: str, optional
-        `"two-sided"` (default), `"greater"` (`a > b`) or `"less"`.
+        `"two-sided"` (default), `"greater"` (`a` shifted above `b` by more
+        than `offset`) or `"less"`.
+
+    offset: float, optional
+        The location shift tested against (default 0): the test compares
+        `a - offset` with `b`. The effect size always describes the raw `a`
+        vs `b`.
 
     Returns
     -------
@@ -231,17 +283,20 @@ def independent_test(
     """
     _check_choice(test, INDEPENDENT_TESTS, "independent test")
     _check_choice(alternative, ALTERNATIVES, "alternative")
+    offset = float(offset)
     a, b = es._clean(a), es._clean(b)
     if a.size == 0 or b.size == 0:
         raise ValueError("Both samples need at least one non-NaN value.")
     sizes = (int(a.size), int(b.size))
     n = sum(sizes)
+    common = {"alternative": alternative, "offset": offset}
+    shifted = a - offset
 
     if test == "mannwhitneyu":
         effect = es.rank_biserial(a, b)
-        if np.all(np.concatenate([a, b]) == a[0]):
-            return StatResult(test, _NAN, _NAN, n, effect, "rank_biserial", sizes, alternative=alternative)
-        res = stats.mannwhitneyu(a, b, alternative=alternative)
+        if np.all(np.concatenate([shifted, b]) == b[0]):
+            return StatResult(test, _NAN, _NAN, n, effect, "rank_biserial", sizes, **common)
+        res = stats.mannwhitneyu(shifted, b, alternative=alternative)
         return StatResult(
             test,
             float(res.statistic),
@@ -250,7 +305,7 @@ def independent_test(
             effect,
             "rank_biserial",
             sizes,
-            alternative=alternative,
+            **common,
         )
 
     effect = es.cohens_d(a, b)
@@ -269,8 +324,8 @@ def independent_test(
         )
 
     if not se > 0:
-        return StatResult(test, _NAN, _NAN, n, effect, "cohens_d", sizes, df=df, alternative=alternative)
-    t = float((a.mean() - b.mean()) / se)
+        return StatResult(test, _NAN, _NAN, n, effect, "cohens_d", sizes, df=df, **common)
+    t = float((shifted.mean() - b.mean()) / se)
     return StatResult(
         test,
         t,
@@ -280,7 +335,7 @@ def independent_test(
         "cohens_d",
         sizes,
         df=df,
-        alternative=alternative,
+        **common,
     )
 
 
