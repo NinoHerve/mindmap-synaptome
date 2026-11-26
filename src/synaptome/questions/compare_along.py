@@ -20,14 +20,9 @@ class CompareAlong(Compare):
     `study.compare_along(outcome, by=..., along=...)`. Answered by cluster permutation and by estimates per
     coordinate.
 
-    Parameters
-    ----------
-    study, outcome, by, reference, pairs, higher_is_better, subset, reduce, unit, title, description,
-    status, specified_at
-        See `Compare` and `Question`.
+    Its roles are those of `Compare` (`by`, `reference`, `pairs`, `higher_is_better`) and:
 
-    along: str
-        An ordered dimension of the outcome (ordinal, interval or ratio scale).
+    - `along` (str): an ordered dimension of the outcome (ordinal, interval or ratio scale), kept unreduced.
     """
 
     kind: ClassVar[str] = "compare_along"

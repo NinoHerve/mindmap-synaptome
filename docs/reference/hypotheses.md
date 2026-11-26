@@ -1,0 +1,3 @@
+# synaptome.hypotheses
+
+::: synaptome.hypotheses

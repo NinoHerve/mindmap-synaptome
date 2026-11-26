@@ -20,13 +20,10 @@ class Distribution(Question):
     How an outcome is distributed, overall or per level of a factor: `study.distribution(outcome, by=None)`.
     Answered by descriptive statistics and normality tests.
 
-    Parameters
-    ----------
-    study, outcome, subset, reduce, unit, title, description, status, specified_at
-        See `Question`.
+    Its role, besides those of every `Question`:
 
-    by: str, optional
-        A factor (a dimension of the outcome or a categorical variable) to describe each level separately.
+    - `by` (str, optional): a factor (a dimension of the outcome or a categorical variable) to describe each
+      level separately.
     """
 
     kind: ClassVar[str] = "distribution"

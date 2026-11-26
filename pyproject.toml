@@ -34,9 +34,11 @@ dev = [
     "nbmake>=1.5",
 ]
 docs = [
+    "mkdocs>=1.6,<2",  # MkDocs 2 drops the plugin system the site relies on
     "mkdocs-material>=9",
     "mkdocstrings[python]>=0.25",
     "mkdocs-jupyter>=0.24",
+    "ipykernel>=6",
 ]
 
 [project.urls]

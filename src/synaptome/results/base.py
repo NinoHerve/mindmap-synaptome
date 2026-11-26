@@ -110,6 +110,7 @@ class Result:
 
     @property
     def question(self) -> Question:
+        """The question answered, rebuilt on its study (refused for a result loaded without one)."""
         if self._question is None:
             raise ValueError(
                 "This result was loaded without its study, so only its question's spec is known "
@@ -119,38 +120,47 @@ class Result:
 
     @property
     def question_spec(self) -> dict:
+        """The question as recorded (`Question.to_dict`)."""
         return dict(self._spec)
 
     @property
     def title(self) -> str:
+        """The question's title."""
         return self._spec.get("title", "")
 
     @property
     def method(self) -> dict:
+        """The method and every setting used, seed and correction included (a copy)."""
         return dict(self._method)
 
     @property
     def table(self) -> pd.DataFrame:
+        """The answer, one row per group, pair or cluster (a copy)."""
         return self._table.copy()
 
     @property
     def data_key(self) -> str:
+        """The fingerprint of the data the question read when the result was computed."""
         return self._data_key
 
     @property
     def computed_at(self) -> dt.datetime:
+        """When the result was computed (UTC)."""
         return self._computed_at
 
     @property
     def versions(self) -> dict:
+        """Versions of synaptome and of the libraries that computed it."""
         return dict(self._versions)
 
     @property
     def elapsed(self) -> float:
+        """Compute time, in seconds."""
         return self._elapsed
 
     @property
     def timing(self) -> dict | None:
+        """Whether the question was registered before its data (see `results.timing`), or None."""
         return None if self._timing is None else dict(self._timing)
 
     def _describe_method(self) -> str:

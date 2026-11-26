@@ -1,0 +1,111 @@
+site_name: synaptome
+site_description: Collect, store and share a study's analysis-ready data as one object, with questions, tests, estimates and plots on top.
+repo_url: https://github.com/NinoHerve/synaptome
+repo_name: NinoHerve/synaptome
+edit_uri: ""
+strict: true
+exclude_docs: |
+  _hooks/
+hooks:
+  - docs/_hooks/notebook_links.py
+
+theme:
+  name: material
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+    - search.suggest
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Light mode
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+  - pymdownx.snippets:
+      base_path: ["."]
+      check_paths: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+
+plugins:
+  - search
+  - mkdocs-jupyter:
+      execute: true
+      include_source: true
+      ignore: ["tutorials/README.md"]
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [src]
+          options:
+            docstring_style: numpy
+            show_source: false
+            show_root_heading: true
+            show_root_full_path: true
+            members_order: source
+            show_if_no_docstring: false
+            filters: ["!^_"]
+            show_submodules: false
+            heading_level: 2
+
+nav:
+  - Home: index.md
+  - Install: install.md
+  - Concepts:
+      - The study: concepts/study.md
+      - Questions: concepts/questions.md
+      - Estimates and tests: concepts/answers.md
+      - Pre-registration: concepts/preregistration.md
+      - Plots: concepts/plots.md
+  - Tutorials:
+      - Setup: tutorials/00_setup.ipynb
+      - Quickstart: tutorials/01_quickstart.ipynb
+      - Units and variables: tutorials/02_units_and_variables.ipynb
+      - Adding values: tutorials/03_adding_values.ipynb
+      - Selecting and reshaping: tutorials/04_selecting_and_reshaping.ipynb
+      - Save and share: tutorials/05_save_and_share.ipynb
+      - Array statistics: tutorials/06_array_statistics.ipynb
+      - Toy studies: tutorials/07_toy_studies.ipynb
+      - Questions: tutorials/08_questions.ipynb
+      - Estimates: tutorials/09_estimates.ipynb
+      - Tests and corrections: tutorials/10_tests_and_corrections.ipynb
+      - Comparing along a dimension: tutorials/11_comparing_along_a_dimension.ipynb
+      - Pre-registration: tutorials/12_preregistration.ipynb
+      - Plotting: tutorials/13_plotting.ipynb
+  - API reference:
+      - synaptome: reference/synaptome.md
+      - study: reference/study.md
+      - questions: reference/questions.md
+      - estimates: reference/estimates.md
+      - hypotheses: reference/hypotheses.md
+      - results: reference/results.md
+      - plot: reference/plot.md
+      - datasets: reference/datasets.md
+      - io: reference/io.md
+      - engine: reference/engine.md
+  - Development:
+      - Architecture: development/architecture.md
+      - Contributing: development/contributing.md
+      - Changelog: development/changelog.md

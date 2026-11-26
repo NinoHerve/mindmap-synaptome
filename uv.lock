@@ -3520,6 +3520,9 @@ dev = [
     { name = "ruff" },
 ]
 docs = [
+    { name = "ipykernel", version = "7.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "ipykernel", version = "7.4.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "mkdocs" },
     { name = "mkdocs-jupyter" },
     { name = "mkdocs-material" },
     { name = "mkdocstrings", extra = ["python"] },
@@ -3527,7 +3530,9 @@ docs = [
 
 [package.metadata]
 requires-dist = [
+    { name = "ipykernel", marker = "extra == 'docs'", specifier = ">=6" },
     { name = "matplotlib", specifier = ">=3.7" },
+    { name = "mkdocs", marker = "extra == 'docs'", specifier = ">=1.6,<2" },
     { name = "mkdocs-jupyter", marker = "extra == 'docs'", specifier = ">=0.24" },
     { name = "mkdocs-material", marker = "extra == 'docs'", specifier = ">=9" },
     { name = "mkdocstrings", extras = ["python"], marker = "extra == 'docs'", specifier = ">=0.25" },

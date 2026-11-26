@@ -30,3 +30,14 @@ jobs:
       - name: Run tutorials
         if: hashFiles('tutorials/**/*.ipynb') != ''
         run: uv run pytest --nbmake tutorials
+
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - run: uv sync --extra dev --extra docs
+      - name: Build the site (tutorials executed, warnings are errors)
+        run: uv run mkdocs build --strict

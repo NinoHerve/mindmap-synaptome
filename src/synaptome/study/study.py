@@ -65,6 +65,7 @@ class Study:
 
     @property
     def title(self) -> str:
+        """The study's title (`study.info.title`)."""
         return self.info.title
 
     @property
@@ -374,6 +375,7 @@ class Study:
     # ------------------------------------------------------------------
 
     def n_values(self, name: str) -> int:
+        """How many values of variable `name` are stored."""
         self.variables[name]
         return self._values.n_values(name)
 

@@ -41,6 +41,7 @@ class Person:
         raise TypeError(f"Cannot interpret {value!r} as a Person (expected a name, a dict or a Person).")
 
     def to_dict(self) -> dict:
+        """The person as JSON-safe data."""
         return {f.name: getattr(self, f.name) for f in fields(self)}
 
 
@@ -150,6 +151,7 @@ class StudyInfo:
         return self
 
     def to_dict(self) -> dict:
+        """The study's identity as JSON-safe data."""
         out = {}
         for f in fields(self):
             value = getattr(self, f.name)

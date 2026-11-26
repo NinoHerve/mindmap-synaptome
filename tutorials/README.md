@@ -16,7 +16,7 @@ To check that every notebook runs (as CI does): `pip install -e ".[dev]"`, then 
 | # | Notebook | What you will learn |
 |---|---|---|
 | 00 | [Setup](00_setup.ipynb) | Installing synaptome and Jupyter (conda, venv or uv) and checking that it works |
-| 01 | [Quickstart](01_quickstart.ipynb) | From a DataFrame to a saved study in a few lines |
+| 01 | [Quickstart](01_quickstart.ipynb) | From a DataFrame to a saved study, a first question, test and figure |
 | 02 | [Units and variables](02_units_and_variables.ipynb) | Levels of units (nested and crossed), units vs dimensions, defining variables, replicate variables |
 | 03 | [Adding values](03_adding_values.ipynb) | Tables, arrays and single values; unknown ids, overwrites, failed additions |
 | 04 | [Selecting and reshaping](04_selecting_and_reshaping.ipynb) | Views as DataFrames; reducing curves and repetitions (`reduce=`); `select`, `drop`, `rename`, `copy`, `concat` |
@@ -28,6 +28,6 @@ To check that every notebook runs (as CI does): `pip install -e ".[dev]"`, then 
 | 10 | [Tests and corrections](10_tests_and_corrections.ipynb) | Tests per pair with effect sizes, one-sided and margin tests, refused tests, omnibus tests, normality and `describe`, Holm within and across results, `vs()`, serial correlation, tables for papers |
 | 11 | [Comparing along a dimension](11_comparing_along_a_dimension.ipynb) | Curves per unit, estimates per coordinate, the cluster permutation test, correction families, `verdict` and `curve` |
 | 12 | [Pre-registration](12_preregistration.ipynb) | Questions written before the data, stored in the study; results timed "before data" / "after data" / "not pre-specified"; logged amendments |
-| 13 | [Plotting](13_plotting.ipynb) | Data views: pooled vs one value per unit, centers and intervals, lines, ECDF, Bland–Altman, scatter with identity, styles and stable colours |
+| 13 | [Plotting](13_plotting.ipynb) | Data views (pooled vs one value per unit, lines, ECDF, Bland–Altman, scatter with identity), result views (brackets, differences, forest, normality, omnibus), styles and stable colours |
 
-Coming with later releases: figures of results (comparisons, forest plots, clusters).
+The same tutorials, executed, are in the [documentation site](https://ninoherve.github.io/synaptome/).

@@ -53,6 +53,7 @@ class Plot:
 
     @property
     def fig(self) -> Figure:
+        """The figure holding the axes."""
         return self.ax.figure
 
     def __iter__(self):

@@ -53,22 +53,15 @@ class Compare(Question):
     outcome, or a variable at a level crossed with the unit, varies within each unit (paired); a variable
     at the unit's level is constant within it (independent).
 
-    Parameters
-    ----------
-    study, outcome, subset, reduce, unit, title, description, status, specified_at
-        See `Question`.
+    Its roles, besides those of every `Question` (`outcome`, `subset`, `reduce`, `unit`, `title`, ...):
 
-    by: str
-        The factor: a dimension of the outcome or a categorical variable.
-
-    reference: optional
-        A level of `by` that every other level is compared with; pairs are then `(reference, other)`.
-
-    pairs: list of (a, b), optional
-        The pairs to compare, each as `a - b`. Default: every pair. Give `reference` or `pairs`, not both.
-
-    higher_is_better: bool, optional
-        Orients answers (results say "positive = reference better"). Default True.
+    - `by` (str): the factor, a dimension of the outcome or a categorical variable.
+    - `reference` (optional): a level of `by` that every other level is compared with; pairs are then
+      `(reference, other)`.
+    - `pairs` (list of `(a, b)`, optional): the pairs to compare, each as `a - b`. Default: every pair.
+      Give `reference` or `pairs`, not both.
+    - `higher_is_better` (bool, optional): orients answers (results say "positive = reference better").
+      Default True.
     """
 
     kind: ClassVar[str] = "compare"

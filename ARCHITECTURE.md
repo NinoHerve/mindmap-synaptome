@@ -7,9 +7,12 @@
 > (`engine/`) provides the tests, estimators, confidence intervals, bootstrap, corrections and cluster
 > permutation that analyses will use. `datasets/` builds toy studies with planted effects, one per study
 > design. `questions/` turns "compare X by Y" into a resolved design (paired or independent, groups, pairs,
-> n) and an analysis table. `estimates/` answers "how large?" with confidence intervals, as `results/`
-> values that carry their question and data fingerprint (`study.verify`, `.synr` files). Tests and plots
-> are designed (`DESIGN.md`) and have placeholder packages, but are not built yet.
+> n) and an analysis table. `estimates/` answers "how large?" and `hypotheses/` "is there a difference?"
+> (two-group, omnibus, cluster and normality tests), as `results/` values that carry their question, data
+> fingerprint and pre-registration timing (`study.verify`, `.synr` files, formatted tables, corrections across
+> results). The protocol stores pre-specified questions with an amendment log. `plot/` draws data and results
+> with plain Matplotlib. The documentation site (`docs/`, `mkdocs.yml`) renders concepts, the executed
+> tutorials and the API reference.
 
 ## 1. Big picture
 
@@ -59,8 +62,8 @@ calls it; `estimates/` and `hypotheses/` call it on a question's data.
 
 | Component | Path | Responsibility | Talks to |
 |---|---|---|---|
-| Public API | `src/synaptome/__init__.py` | Exports `Study`, `concat`, `load`, `peek`, `InferenceNotice`, `datasets`, `load_result`, `correct` | `study`, `io`, `datasets`, `results` |
-| Study | `src/synaptome/study/study.py` | Container; `add`/`add_units`, views (`to_df`, `table`, `describe`, with `reduce=` and joins up the hierarchy), manipulation (`select`, `drop`, `rename`, `copy`, `concat`), `save` | all of `study/`, `io/syn.py` |
+| Public API | `src/synaptome/__init__.py` | Exports `Study`, `concat`, `load`, `peek`, `InferenceNotice`, `datasets`, `load_result`, `correct`, and `plot` (imported on first use) | `study`, `io`, `datasets`, `results`, `plot` |
+| Study | `src/synaptome/study/study.py` | Container; `add`/`add_units`, views (`to_df`, `table`, `describe`, with `reduce=` and joins up the hierarchy), manipulation (`select`, `drop`, `rename`, `copy`, `concat`), `save`; entry points `compare` / `compare_along` / `distribution` / `question` / `verify` and `plot` (lazy); `protocol` property binding the protocol to the study | all of `study/`, `io/syn.py`, lazily `questions/`, `plot/` |
 | Reducers | `src/synaptome/study/reduce.py` | `parse_reduce`, `reduce_dim`, `reduce_level`: named reductions (`mean` … `slope`, `auc`, `("at", c)`) on long tables | — |
 | Unit hierarchy | `src/synaptome/study/units.py` | Levels as a DAG (nesting and crossing), shorthand parser (`"a > b"`, `"t < s * x"`), unit id tables, internal unit keys, path resolution between levels | — |
 | Variable dictionary | `src/synaptome/study/variables.py` | `Dim` (with `kind` for replicate axes), `Variable` (with `replicates_of`), `VariableDictionary`: definitions, inference from first values, strict validation, replicate links | `units` (level names) |
@@ -76,6 +79,7 @@ calls it; `estimates/` and `hypotheses/` call it on a question's data.
 | Tests | `src/synaptome/hypotheses/` | `registry.py`: one `Test` per test (answers, designs, scales, binary, engine call, params, default effect sizes, ordered-unit rule, `offset`, `result` kind, `min_groups`, default correction); `run.py`: `compute_test` checks the test against `q.design` and dispatches on its result kind: per pair on `q.pair_data` (pairwise), once on all groups (omnibus), per pair on curves (cluster), per group or per pair of differences (normality); effect sizes through `compute_estimate`; `correction_columns`, `cluster_correction` | `engine`, `estimates`, `questions` |
 | Results | `src/synaptome/results/` | `base.py`: `Result` (question spec, method, table, extra tables, `data_key`, times, versions), `to_frame` / `to_markdown`, `.synr` save, `load_result`; `estimate.py`: `EstimateResult` with `vs()`, `run_estimate`; `tested.py`: `TestResult`, `RowsResult` (`correct` of one p per row); `pairwise.py`: `PairwiseResult` (`vs`, `differences`, `draws`); `omnibus.py`, `normality.py`; `cluster.py`: `ClusterResult` (`correct(family=)`, `verdict`, `curve`, `null`, `vs`); `describe.py`: `DescribeResult`, `run_describe`; `run.py`: `run_test` (result type from the registry); `correct.py`: `syn.correct` (one family across results); `format.py`: APA p values, estimate cells, Markdown tables and notes for every type; `timing.py`: `timing(question)` (registration vs first data) stamped on every result | `estimates`, `hypotheses`, `io/_atomic` |
 | Plots | `src/synaptome/plot/` | `accessor.py`: `PlotAccessor` (`study.plot`), the data views and thin result-view methods, `draw_categorical`; `results.py`: the result views (`comparison`, `differences`, `along`, `estimate` / forest, `normality`, `omnibus`), the stale-result check, `plot_result` (`result.plot()`); `_data.py`: the frame a view draws (`view_frame`: subset, reduce, unit collapse, pooling record), summaries (`ci` through the estimator registry), box statistics, ECDF, Bland–Altman; `_draw.py`: matplotlib renderers, no statistics; `style.py`: font size, stable colours; `figure.py`: `Plot` | `study` (public API), `estimates`, `_utils` |
+| Docs site | `docs/`, `mkdocs.yml` | Concept pages, `docs/tutorials` → `../tutorials` (executed at build), API reference pages (`::: synaptome.<package>`), development pages included from ARCHITECTURE / CONTRIBUTING / CHANGELOG; `docs/_hooks/notebook_links.py` rewrites links between tutorials | the package (docstrings), `tutorials/` |
 | Helpers | `src/synaptome/_utils.py` | JSON-safe conversion, filter freezing/serialization, `match_values` (subset/select matching) | — |
 
 ### Engine files
@@ -117,8 +121,9 @@ larger. Placeholder packages for the later layers (`hypotheses/`, `plot/`, and t
    synaptome save is ever overwritten.
    - `units/<level>.parquet`
    - `values/<variable>.parquet`, each carrying its variable definition in Parquet metadata
-   - `study.json` (info, protocol, levels, dictionary)
-   - `manifest.json`
+   - `questions/<title>.json`, the protocol's pre-specified questions
+   - `study.json` (info, protocol with its amendment log, levels, dictionary, first / last added times)
+   - `manifest.json` (format 2; format 1 still loads)
 8. **`syn.load(path)`** reverses this. It rebuilds levels, units and definitions, then replays the values
    through `study.add(..., create_units=False)`, so hand-edited files are validated again.
 
@@ -226,6 +231,7 @@ erDiagram
     Variable |o--o{ Variable : "replicates_of"
     Variable ||--o{ Value : "observed as"
     Study ||--o{ Attachment : attachments
+    Protocol ||--o{ Registration : "pre-specified questions"
 ```
 
 A value's address is *(unit at the variable's level, a coordinate on each dimension)*. Unit attributes such as
@@ -292,6 +298,9 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
 - **Add or change a result view** → `plot/results.py` (and its thin method in `plot/accessor.py`, its
   `result.plot()` mapping in `_VIEWS`); annotation text in `plot/_data.py` (`annotation_lines`).
 - **Change colours or fonts** → `plot/style.py` (`colors`, `set_style`, `STYLE`).
+- **Add a documentation page** → `docs/` and the `nav` of `mkdocs.yml`; a public name → its package's
+  `__all__` and a NumPy docstring (it then appears in `docs/reference/`); tutorials are in the site through the
+  `docs/tutorials` symlink, and links between them are rewritten by `docs/_hooks/notebook_links.py`.
 - **Change formatted tables** → `results/format.py` (`format_p`, `format_number`, `pretty_pairwise`,
   `pretty_estimate`, the notes); `Result.to_frame` / `to_markdown` in `results/base.py`.
 - **Change what a result stores or how `.synr` is written** → `results/base.py` (`to_dict`, `save`,
@@ -405,15 +414,24 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
 - Lint and format with `ruff check .` and `ruff format --check .`.
 - CI (`.github/workflows/ci.yml`) runs lint, then the tests on Python 3.10–3.13 with coverage. It also
   runs the tutorials (`tutorials/NN_topic.ipynb`) with `pytest --nbmake tutorials`. They double as
-  end-to-end checks of the public API.
+  end-to-end checks of the public API. A `docs` job builds the site with `mkdocs build --strict` (tutorials
+  executed, griffe warnings on docstrings are errors); `.github/workflows/docs.yml` publishes it to GitHub
+  Pages on pushes to `main`.
+- `tests/unit/test_public_api.py` checks that every public name and method has a docstring (the API
+  reference has no empty entry) and that `import synaptome` doesn't load Matplotlib.
+- Figures: `Plot.data` is tested in the default run; six image baselines (`tests/unit/baseline/`) are compared
+  with `pytest --mpl`.
 
 ## 9. Further reading
 
-- `DESIGN.md`: the agreed model and API, including the planned analyses, results and plots.
-- `PLAN.md`: the build order. Steps 0–11 (everything described above) and 6b (tutorials) are done.
-- `tutorials/`: notebook 00 covers installation; 01–05 walk through the study, units, variables (including replicate variables),
-  values, views (including `reduce=`) and storage; 06 covers the engine on plain arrays; 07 the toy studies;
-  08 questions; 09 estimates.
+- `DESIGN.md`: the agreed model and API, and the dated decisions log (§14).
+- `PLAN.md`: the build order. Steps 0–15 are done; 16 is the release.
+- `tutorials/`: notebook 00 covers installation; 01–05 walk through the study, units, variables (including
+  replicate variables), values, views (including `reduce=`) and storage; 06 covers the engine on plain arrays;
+  07 the toy studies; 08 questions; 09 estimates; 10 tests and corrections; 11 comparing along a dimension;
+  12 pre-registration; 13 plotting.
+- The documentation site (`docs/`): concept pages, the tutorials executed, the API reference; `README.md`,
+  `CHANGELOG.md`, `CONTRIBUTING.md`.
 
 ---
 <!-- architecture-skill metadata — keep at bottom; used by /architecture updates -->
@@ -421,7 +439,7 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
 
 - project_type: library
 - sections: [big-picture, components, main-flow, data-model, where-to-change, decisions, glossary, testing, further-reading]
-- last_commit: d0bdf4845a59008cad8a2159f01a8c73ce90d4bc
+- last_commit: 80cf5b19a216052d358167d615ee68374f6eaa0e
 - last_updated: 2026-11-26
-- project_notes: Tests, their result types and plots exist only in DESIGN.md and as placeholder packages; describe them here once they are in code.
+- project_notes: Feature-complete for v0.1 (steps 0–15); the release (PyPI) is step 16.
 </details>

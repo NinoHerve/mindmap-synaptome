@@ -62,6 +62,7 @@ class Attachment:
 
     @property
     def embedded(self) -> bool:
+        """Whether the file's bytes are stored in the study (else only its path and checksum)."""
         return self.data is not None
 
     def read_bytes(self) -> bytes:
@@ -146,6 +147,7 @@ class Attachments:
         self._items[item.name] = item
 
     def remove(self, name: str) -> None:
+        """Removes the attachment `name`."""
         self[name]
         del self._items[name]
 

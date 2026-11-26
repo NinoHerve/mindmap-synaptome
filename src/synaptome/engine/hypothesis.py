@@ -106,6 +106,7 @@ class StatResult:
     zero_method: str | None = None
 
     def to_dict(self) -> dict:
+        """The result as a plain dict."""
         return asdict(self)
 
 

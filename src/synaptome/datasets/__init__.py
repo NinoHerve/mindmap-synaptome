@@ -4,10 +4,12 @@ Toy studies with planted effects, one generator per study type (DESIGN.md sectio
 Each function returns a new, seeded `Study`; its planted effects (real and null) are listed in its
 docstring and in `study.info.extra["planted"]`.
 
+```python
 >>> import synaptome as syn
 >>> study = syn.datasets.crossover(n_subjects=24, seed=1)
 >>> study.info.extra["planted"][0]["value"]
 5.0
+```
 """
 
 from .toy import (

@@ -646,6 +646,11 @@ study.plot.comparison(r, annotate=("stars", "effect"))
 - *(2026-11-26)* Result figures read the result's own verdict (brackets on `significant`, red normality
   labels): no plot-time `alpha`. Cluster bars are coloured as the group that is higher in the cluster;
   independent non-bootstrap results have no `differences` figure.
+- *(2026-11-26)* Step 15: the documentation site is MkDocs Material, published to GitHub Pages from `main`
+  (built with `--strict` on every PR). Tutorials stay committed without outputs and are executed at build
+  through a `docs/tutorials` symlink; the API reference shows public names only (each package's `__all__`),
+  enforced by a test that every public name and method has a docstring. MkDocs is pinned below 2 (which drops
+  plugins). ARCHITECTURE, CONTRIBUTING and CHANGELOG are included in the site, DESIGN / PLAN / TODO aren't.
 - *(2026-11-26)* `hypotheses.Test` sets `__test__ = False`, so pytest never collects it from a user's test
   file that imports it.
 

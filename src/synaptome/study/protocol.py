@@ -45,6 +45,7 @@ class Arm:
         raise TypeError(f"Cannot interpret {value!r} as an Arm (expected a name, a dict or an Arm).")
 
     def to_dict(self) -> dict:
+        """The arm as JSON-safe data."""
         return {"name": self.name, "description": self.description}
 
 
@@ -185,10 +186,12 @@ class Protocol:
 
     @property
     def questions(self) -> Mapping[str, Question]:
+        """The registered questions by title, rebuilt on the study on each access (read-only)."""
         return _Questions(self)
 
     @property
     def amendments(self) -> list[dict]:
+        """Every removal or replacement of a registered question, with its time and reason (a copy)."""
         return _copy.deepcopy(self._amendments)
 
     def add_question(

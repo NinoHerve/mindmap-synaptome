@@ -232,10 +232,11 @@ Step 14 was split on 2026-11-26 (DESIGN §14): 14a = `Plot`, style, data views; 
 - **Tutorial:** extend `13_plotting`; add figures to `01`, `10` and `11`.
 
 ### 15. Docs
-- [ ] README quickstart (level 0 in 10 lines)
-- [ ] mkdocs site: concepts (layers, units vs dimensions, questions vs results), API reference, tutorials
-      rendered with `mkdocs-jupyter`
-- [ ] ARCHITECTURE.md full review, CHANGELOG, CONTRIBUTING
+- [x] README quickstart (level 0 in 10 lines)
+- [x] mkdocs site: concepts (layers, units vs dimensions, questions vs results), API reference, tutorials
+      rendered with `mkdocs-jupyter` (executed at build); GitHub Pages deploy workflow
+- [x] ARCHITECTURE.md full review, CHANGELOG, CONTRIBUTING
+- [x] Every public name documented (`tests/unit/test_public_api.py`); notebook links rewritten on the site
 - **Tests:** `mkdocs build --strict` passes.
 - **Tutorial:** full read-through of 01–13 for consistency.
 

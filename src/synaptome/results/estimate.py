@@ -34,6 +34,7 @@ class EstimateResult(Result):
 
     @property
     def estimator(self) -> str:
+        """The estimator's name (e.g. `"hodges_lehmann"`)."""
         return self._method["estimator"]
 
     def vs(self, reference: Any = None) -> pd.DataFrame:

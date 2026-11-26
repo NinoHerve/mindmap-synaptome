@@ -110,6 +110,7 @@ class Dim:
         raise TypeError(f"Cannot interpret {value!r} as a dimension (expected a name, a dict or a Dim).")
 
     def to_dict(self) -> dict:
+        """The dimension as JSON-safe data."""
         return {
             "name": self.name,
             "measurement_unit": self.measurement_unit,
@@ -257,10 +258,12 @@ class Variable:
 
     @property
     def dim_names(self) -> tuple[str, ...]:
+        """The names of the variable's dimensions, in order."""
         return tuple(d.name for d in self.dims)
 
     @property
     def is_scalar(self) -> bool:
+        """Whether the variable has no dimension (one value per unit)."""
         return not self.dims
 
     @property
@@ -345,6 +348,7 @@ class Variable:
         return cls(name=name, level=level, dtype=dtype, dims=tuple(dims), scale=scale, inferred=True)
 
     def to_dict(self) -> dict:
+        """The definition as JSON-safe data (reload with `Variable.from_dict`)."""
         out = {f.name: getattr(self, f.name) for f in fields(self)}
         out["dims"] = [d.to_dict() for d in self.dims]
         out["categories"] = list(self.categories) if self.categories is not None else None
@@ -585,9 +589,11 @@ class VariableDictionary:
 
     @property
     def names(self) -> list[str]:
+        """The names of the defined variables, in definition order."""
         return list(self._variables)
 
     def all_dim_names(self) -> set[str]:
+        """Every dimension name used by a variable."""
         return {d for v in self._variables.values() for d in v.dim_names}
 
     # -- editing ---------------------------------------------------------------
@@ -600,6 +606,7 @@ class VariableDictionary:
         return self.add(Variable(name=name, level=level, dtype=dtype, dims=dims, **fields))
 
     def add(self, variable: Variable, replace_existing: bool = False) -> Variable:
+        """Adds a `Variable` definition as is (it must fit the study's levels and other variables)."""
         if variable.name in self._variables and not replace_existing:
             raise ValueError(f"Variable {variable.name!r} is already defined. Use `update` to change it.")
         self._check_against_study(variable)
@@ -696,9 +703,11 @@ class VariableDictionary:
         return pd.DataFrame(rows, columns=columns)
 
     def to_list(self) -> list[dict]:
+        """Every definition as JSON-safe data, in order."""
         return [v.to_dict() for v in self._variables.values()]
 
     def load_list(self, data: Sequence[Mapping]) -> None:
+        """Adds definitions from `to_list` output."""
         for item in data:
             self.add(Variable.from_dict(item))
 

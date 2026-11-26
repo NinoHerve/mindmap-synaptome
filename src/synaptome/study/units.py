@@ -47,6 +47,7 @@ class Level:
     description: str = ""
 
     def to_dict(self) -> dict:
+        """The level as JSON-safe data."""
         return {"name": self.name, "parents": list(self.parents), "description": self.description}
 
     @classmethod
@@ -188,6 +189,7 @@ class UnitHierarchy:
         return tuple(self._levels[n] for n in self._topological_order())
 
     def level(self, name: str) -> Level:
+        """The `Level` named `name`."""
         try:
             return self._levels[name]
         except KeyError:
@@ -200,13 +202,16 @@ class UnitHierarchy:
         return len(self._levels)
 
     def parents(self, name: str) -> tuple[str, ...]:
+        """The parent levels of `name`."""
         return self.level(name).parents
 
     def children(self, name: str) -> tuple[str, ...]:
+        """The levels whose parents include `name`."""
         self.level(name)
         return tuple(n for n in self._topological_order() if name in self._levels[n].parents)
 
     def roots(self) -> tuple[str, ...]:
+        """The levels without parents."""
         return tuple(n for n in self._topological_order() if not self._levels[n].parents)
 
     def ancestors(self, name: str) -> tuple[str, ...]:
@@ -309,6 +314,7 @@ class UnitHierarchy:
         return [n for n in self._topological_order() if n in seen]
 
     def n_units(self, name: str) -> int:
+        """How many units the level `name` has."""
         self.level(name)
         return len(self._tables[name])
 
@@ -497,6 +503,7 @@ class UnitHierarchy:
     # ------------------------------------------------------------------
 
     def levels_to_list(self) -> list[dict]:
+        """Every level as JSON-safe data, parents before children."""
         return [lvl.to_dict() for lvl in self.levels]
 
     def __repr__(self) -> str:
