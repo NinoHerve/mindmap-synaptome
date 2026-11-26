@@ -191,6 +191,66 @@ class Question:
         """
         return pair_table(self._resolved_once(), a, b)
 
+    # -- answers -----------------------------------------------------------------------------------
+
+    def estimate(
+        self,
+        name: str,
+        ci: str | None = "analytic",
+        confidence: float = 0.95,
+        n_boot: int = 2000,
+        seed: int | None = 0,
+        interval: str = "bca",
+        replicates: str | bool | None = None,
+    ):
+        """
+        How large? Computes estimator `name` (see `synaptome.estimates.ESTIMATORS`) per group or per pair,
+        with a confidence interval. Refuses an estimator the design doesn't suit, naming those that do.
+
+        Parameters
+        ----------
+        name: str
+            Per group: `mean`, `median`, `proportion`. Per pair (`a - b`): `mean_diff`, `hodges_lehmann`,
+            `prop_diff`, `odds_ratio`, `cohens_d`, `hedges_g`, `cohens_dz`, `hedges_gz`, `rank_biserial`,
+            `cles`.
+
+        ci: str | None, optional
+            `"analytic"` (default; an error names the alternative when the estimator has none),
+            `"bootstrap"`, or None (the estimate alone).
+
+        confidence: float, optional
+            Coverage of the interval (default 0.95).
+
+        n_boot: int, optional
+            Bootstrap resamples (default 2000).
+
+        seed: int, optional
+            Bootstrap seed (default 0, so the same call gives the same interval); recorded in the result.
+
+        interval: str, optional
+            Bootstrap interval: `"bca"` (default), `"percentile"` or `"basic"`.
+
+        replicates: str | bool, optional
+            Upstream bootstrap draws to read instead of resampling: default, the outcome's replicate
+            variable if it has exactly one; a name picks one; False resamples.
+
+        Returns
+        -------
+        EstimateResult
+        """
+        from ..results.estimate import run_estimate
+
+        return run_estimate(
+            self,
+            name,
+            ci=ci,
+            confidence=confidence,
+            n_boot=n_boot,
+            seed=seed,
+            interval=interval,
+            replicates=replicates,
+        )
+
     # -- serialization -----------------------------------------------------------------------------
 
     def to_dict(self) -> dict:

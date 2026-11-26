@@ -7,8 +7,9 @@
 > (`engine/`) provides the tests, estimators, confidence intervals, bootstrap, corrections and cluster
 > permutation that analyses will use. `datasets/` builds toy studies with planted effects, one per study
 > design. `questions/` turns "compare X by Y" into a resolved design (paired or independent, groups, pairs,
-> n) and an analysis table. Estimates, tests, results and plots are designed (`DESIGN.md`) and have
-> placeholder packages, but are not built yet.
+> n) and an analysis table. `estimates/` answers "how large?" with confidence intervals, as `results/`
+> values that carry their question and data fingerprint (`study.verify`, `.synr` files). Tests and plots
+> are designed (`DESIGN.md`) and have placeholder packages, but are not built yet.
 
 ## 1. Big picture
 
@@ -23,10 +24,18 @@ flowchart LR
     syn[(.syn folder / zip<br/>io/syn.py)]
     engine[engine/<br/>plain arrays]
     question[Question · Design<br/>questions/]
+    estimate[estimates/ registry + runner]
+    result[EstimateResult<br/>results/]
+    synr[(.synr file)]
 
     user -->|add, add_units, to_df, select| study
     user -->|compare, compare_along, distribution| question
     question -->|to_df, units, reducers| study
+    question -->|q.estimate| estimate
+    estimate -->|engine functions| engine
+    estimate --> result
+    result <-->|save / load_result| synr
+    result -.->|study.verify| study
     study --> units
     study --> vars
     study --> store
@@ -57,6 +66,8 @@ calls it yet.
 | Engine | `src/synaptome/engine/` | Hypothesis tests, estimators and effect sizes, analytic and bootstrap intervals, p-value correction, effective sample size, cluster permutation | NumPy/SciPy only |
 | Toy studies | `src/synaptome/datasets/toy.py` | Eight seeded generators (`case_control`, `crossover`, `longitudinal`, `simulation_benchmark`, `timepoint_pairing`, `repeated_trials`, `crossed`, `method_comparison`), each returning a fully defined `Study`; planted effects (real and null) in `study.info.extra["planted"]` | `study` (public API only) |
 | Questions | `src/synaptome/questions/` | `Question` base (`base.py`: roles, validation, `to_dict`/`from_dict`, memoized `design` / `data` / `data_key`, `pair_data`); kinds `Compare`, `CompareAlong`, `Distribution`; `resolve.py` (subset → reduce → paired/independent → analysis table, guard rails); `design.py` (`Design`); `fingerprint.py` (`data_key`) | `study` (public API: `to_df`, `units`, reducers) |
+| Estimates | `src/synaptome/estimates/` | `registry.py`: one `Estimator` per estimator (family, designs, scales, binary, engine function, analytic interval, bounded, `flip`); `run.py`: `compute_estimate` checks the estimator against `q.design` (guard rails naming alternatives) and computes rows with analytic / bootstrap / upstream-replicate intervals | `engine`, `questions` |
+| Results | `src/synaptome/results/` | `base.py`: `Result` (question spec, method, table, `data_key`, times, versions), `.synr` save, `load_result`; `estimate.py`: `EstimateResult` with `vs()`, `run_estimate` | `estimates`, `io/_atomic` |
 | Helpers | `src/synaptome/_utils.py` | JSON-safe conversion, filter freezing/serialization, `match_values` (subset/select matching) | — |
 
 ### Engine files
@@ -73,8 +84,8 @@ calls it yet.
 
 Each estimator follows one signature per family: one sample `f(x)`, paired `f(x, y, paired=True)` (or
 `f(x, y)` for paired-only estimators), independent `f(a, b)`. Positive always means the first sample is
-larger. Placeholder packages for the later layers (`estimates/`, `hypotheses/`, `results/`, `plot/`) hold
-only a docstring naming the step that builds them.
+larger. Placeholder packages for the later layers (`hypotheses/`, `plot/`, and the test result modules of
+`results/`) hold only a docstring naming the step that builds them.
 
 ## 3. Main flow: adding values, then saving
 
@@ -123,6 +134,21 @@ only a docstring naming the step that builds them.
 3. The result is memoized on the question. **`q.data_key`** (`questions/fingerprint.py`) hashes the sorted
    table and the meaning-bearing fields of the definitions read.
 4. **`q.to_dict()`** records the roles (no values); `study.question(spec)` rebuilds it on any study.
+
+### Computing an estimate
+
+1. **`q.estimate("hodges_lehmann", ci="analytic")`** (`questions/base.py`) imports `results/estimate.py`
+   (results sit above estimates) and calls `run_estimate`.
+2. **`estimates/run.compute_estimate`** looks the estimator up (`estimates/registry.py`) and checks it
+   against `q.design`: question kind (pairs need `compare`), paired / independent, binary, scale, ordered
+   unit, interval availability. Each refusal names the estimators or settings that fit.
+3. Rows come from `q.data` (per group) or `q.pair_data(a, b)` (per pair), per `along` coordinate. Analytic
+   intervals are the registry's engine functions (`n_eff` for an ordered unit); bootstrap uses
+   `engine.bootstrap_draws` / `jackknife_*` / `bootstrap_interval` with the recorded seed, or the draws of a
+   replicate variable, resolved like the outcome (`resolve(..., keep=(draw_dim,))`).
+4. `run_estimate` wraps the table and method in an `EstimateResult` with the question's `to_dict()`,
+   `data_key`, time and versions. `result.save()` writes a `.synr` zip; `study.verify(result)` rebuilds the
+   question on the current study and compares `data_key`.
 
 ## 4. Data model
 
@@ -180,6 +206,12 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
   `VERSION` if old keys must stop matching).
 - **Change a dimension's ordering rules** → `Dim.effective_scale` and `check_dim_coordinates`
   (`study/variables.py`), the scale checks in `reduce_dim` (`study/reduce.py`).
+- **Add an estimator** → an `Estimator` entry in `estimates/registry.py` (engine function per design,
+  analytic interval if any, scales, `bounded`, `flip`); the runner and `vs()` pick it up.
+- **Change an estimator guard rail** → `_check_requirements` in `estimates/run.py`.
+- **Change what a result stores or how `.synr` is written** → `results/base.py` (`to_dict`, `save`,
+  `load_result`; bump `RESULT_FORMAT_VERSION` for incompatible changes).
+- **Change how `vs()` reorients** → `EstimateResult.vs` and `_flip` in `results/estimate.py`.
 - **Change a public API used in a tutorial** → update the notebook in `tutorials/` in the same change.
   Notebooks are committed without outputs; `tutorials/README.md` lists them in order.
 
@@ -215,6 +247,11 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
   guessed, and each pair of a comparison keeps its own complete cases.
 - **Questions use only the study's public API.** `resolve.py` builds on `to_df`, `units` and the reducers;
   the `study.compare`-style entry points import `questions/` lazily, the only upward reference.
+- **Estimates refuse what doesn't fit.** Scale, binary outcome, design and serial correlation are checked
+  before computing, and the error lists what fits: guard rails are a feature for users who aren't
+  statisticians. Bootstrap is seeded by default, so every result is reproducible.
+- **Results are values.** A result holds its question's spec and the `data_key` it read; nothing is cached
+  in the study. `study.verify(result)` re-asks the question and compares keys.
 - **Toy studies carry their own truth.** Planted effects live in `study.info.extra["planted"]`, shaped like
   the question that recovers them (`outcome`, `by`, `contrast`, `value`, optional `subset` / `reduce` /
   `unit` / `along`), so they survive save/load and tests read them instead of hard-coding numbers.
@@ -242,6 +279,9 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
 - **Between- / within-unit factor**: a factor constant within each unit (a variable at the unit's level) or
   varying within it (a dimension, or a variable at a crossed level); gives independent / paired comparisons.
 - **`data_key`**: the fingerprint of the data a question read.
+- **Estimate / result**: an answer to "how large?" (`EstimateResult`), with `confidence` intervals; a result
+  is a plain value with its question, method, table and `data_key`, saved alone as a `.synr` file.
+- **`vs()`**: a pair estimate reoriented around the reference so that positive means the reference is better.
 - **Dimension scale**: `Dim.scale`; numeric coordinates are interval by default, others nominal.
 - **Toy study / planted effect**: a generated study from `synaptome.datasets`, and a true difference (or a
   null, 0) built into it on purpose, recorded in `study.info.extra["planted"]`.
@@ -258,10 +298,10 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
 ## 9. Further reading
 
 - `DESIGN.md`: the agreed model and API, including the planned analyses, results and plots.
-- `PLAN.md`: the build order. Steps 0–10 (everything described above) and 6b (tutorials) are done.
+- `PLAN.md`: the build order. Steps 0–11 (everything described above) and 6b (tutorials) are done.
 - `tutorials/`: notebook 00 covers installation; 01–05 walk through the study, units, variables (including replicate variables),
   values, views (including `reduce=`) and storage; 06 covers the engine on plain arrays; 07 the toy studies;
-  08 questions.
+  08 questions; 09 estimates.
 
 ---
 <!-- architecture-skill metadata — keep at bottom; used by /architecture updates -->
@@ -271,5 +311,5 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
 - sections: [big-picture, components, main-flow, data-model, where-to-change, decisions, glossary, testing, further-reading]
 - last_commit: d0bdf4845a59008cad8a2159f01a8c73ce90d4bc
 - last_updated: 2026-11-26
-- project_notes: Estimates, tests, results and plots exist only in DESIGN.md and as placeholder packages; describe them here once they are in code.
+- project_notes: Tests, their result types and plots exist only in DESIGN.md and as placeholder packages; describe them here once they are in code.
 </details>

@@ -858,6 +858,24 @@ class Study:
             status=status,
         )
 
+    def verify(self, result: Any) -> bool:
+        """
+        Whether `result` still describes this study: its question, asked again on the current data, reads
+        exactly the data it read then (same `data_key`). False if the data changed, or if the question
+        no longer resolves (e.g. a variable it read was removed).
+        """
+        from ..results import Result
+
+        if not isinstance(result, Result):
+            raise TypeError(
+                f"verify() takes a result (e.g. from q.estimate(...)), got {type(result).__name__}."
+            )
+        try:
+            question = self.question(result.question_spec)
+            return question.data_key == result.data_key
+        except (KeyError, ValueError, TypeError):
+            return False
+
     def question(self, spec: Mapping[str, Any] | Any):
         """
         Rebuilds a recorded question on this study, from `Question.to_dict` output (or another question,

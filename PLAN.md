@@ -141,13 +141,13 @@ src/synaptome/
 - **Tutorial:** create `08_questions`; extend `01_quickstart` with a first question.
 
 ### 11. Estimates and results base
-- [ ] `results/base.py`: question, method + settings, table, `data_key`, `computed_at`, versions, timing,
-      `repr`, `save` / `load`
-- [ ] `estimates/registry.py`: one entry per estimator (`requires`, analytic interval or none)
-- [ ] `estimates/run.py`: `q.estimate(name, ci=..., level=..., n_boot=..., seed=..., interval=...,
+- [x] `results/base.py`: question, method + settings, table, `data_key`, `computed_at`, versions, `elapsed`,
+      `repr`, `save` / `load` (`.synr`)
+- [x] `estimates/registry.py`: one entry per estimator (`requires`, analytic interval or none)
+- [x] `estimates/run.py`: `q.estimate(name, ci=..., confidence=..., n_boot=..., seed=..., interval=...,
       replicates=...)` → `EstimateResult` (per group or per pair), registered replicates read through the
       question
-- [ ] `EstimateResult.vs()`; `study.verify(result)` (moved from step 10: re-resolves the question
+- [x] `EstimateResult.vs()`; `study.verify(result)` (moved from step 10: re-resolves the question
       without its memo and compares `data_key`)
 - **Tests:** every estimator equals the engine on the question's table; design-incompatible estimators
   raise; replicate draws used when present; `vs()` orientation (sign, CI bounds swapped, CLES 1−x, OR 1/x);
@@ -157,6 +157,8 @@ src/synaptome/
 ### 12. Tests and their results
 - [ ] `hypotheses/registry.py`: entries for the tests of DESIGN §6 (`answers`, `requires`, `params`,
       `effect_sizes`, `result`)
+- [ ] Omnibus effect sizes in `estimates/` (moved from step 11): `eta_squared`, `partial_eta_squared`,
+      `epsilon_squared`, `kendalls_w`
 - [ ] `hypotheses/run.py`: `q.test(name, **params, effect_sizes=..., correction="holm", alpha=0.05)`;
       requirement checks with clear errors; serial-correlation warning; effect sizes through `estimates/`
 - [ ] `PairwiseResult` (`correct`, `vs`, `differences`, `draws`), `OmnibusResult`, `NormalityResult`,

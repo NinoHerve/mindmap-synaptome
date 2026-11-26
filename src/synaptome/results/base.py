@@ -1,4 +1,268 @@
 """
-Common result base: question, method and settings, table, data_key, computed_at, versions,
-timing; `repr`, `save` / `load`.
+`Result`: an answer to a question, as a plain value (DESIGN.md 9). It carries the question it answers,
+the method and every setting used, its table, and the fingerprint of the data it read, so it can be
+checked against the study at any time (`study.verify`). The study never holds results.
 """
+
+from __future__ import annotations
+
+import datetime as dt
+import io
+import json
+import zipfile
+from collections.abc import Mapping
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, ClassVar
+
+import pandas as pd
+
+from .._utils import json_default
+from ..io._atomic import atomic_replace
+
+if TYPE_CHECKING:
+    from ..questions import Question
+    from ..study import Study
+
+__all__ = ["RESULT_FORMAT", "RESULT_FORMAT_VERSION", "Result", "load_result"]
+
+RESULT_FORMAT = "synaptome-result"
+RESULT_FORMAT_VERSION = 1
+SUFFIX = ".synr"
+_KINDS: dict[str, type[Result]] = {}
+
+
+def software_versions() -> dict:
+    """Versions of synaptome and of the libraries that compute results."""
+    import numpy as np
+    import scipy
+
+    from .. import __version__
+    from ..io.syn import _software_versions
+
+    return {
+        "synaptome": __version__,
+        **_software_versions(),
+        "scipy": scipy.__version__,
+        "numpy": np.__version__,
+    }
+
+
+class Result:
+    """
+    An answer to a question: a value, never stored in the study.
+
+    Results are made by questions (`q.estimate(...)`, and tests from step 12), not directly.
+
+    Attributes
+    ----------
+    question: Question
+        The question answered. A result loaded without its study only has `question_spec`.
+    question_spec: dict
+        The question as recorded (`Question.to_dict`).
+    method: dict
+        The method and every setting used (seed included).
+    table: pd.DataFrame
+        One row per group / pair (and coordinate). A copy.
+    data_key: str
+        The question's data fingerprint when the result was computed.
+    computed_at: datetime
+    versions: dict
+        Software versions.
+    elapsed: float
+        Compute time, in seconds.
+    """
+
+    kind: ClassVar[str] = "result"
+
+    def __init__(
+        self,
+        question_spec: Mapping,
+        method: Mapping,
+        table: pd.DataFrame,
+        data_key: str,
+        computed_at: dt.datetime,
+        versions: Mapping,
+        elapsed: float,
+        question: Question | None = None,
+    ) -> None:
+        self._spec = dict(question_spec)
+        self._method = dict(method)
+        self._table = table.reset_index(drop=True)
+        self._data_key = data_key
+        self._computed_at = computed_at
+        self._versions = dict(versions)
+        self._elapsed = float(elapsed)
+        self._question = question
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        _KINDS[cls.kind] = cls
+
+    # -- fields -------------------------------------------------------------------------------
+
+    @property
+    def question(self) -> Question:
+        if self._question is None:
+            raise ValueError(
+                "This result was loaded without its study, so only its question's spec is known "
+                "(result.question_spec). Load it with syn.load_result(path, study=study) to rebuild it."
+            )
+        return self._question
+
+    @property
+    def question_spec(self) -> dict:
+        return dict(self._spec)
+
+    @property
+    def title(self) -> str:
+        return self._spec.get("title", "")
+
+    @property
+    def method(self) -> dict:
+        return dict(self._method)
+
+    @property
+    def table(self) -> pd.DataFrame:
+        return self._table.copy()
+
+    @property
+    def data_key(self) -> str:
+        return self._data_key
+
+    @property
+    def computed_at(self) -> dt.datetime:
+        return self._computed_at
+
+    @property
+    def versions(self) -> dict:
+        return dict(self._versions)
+
+    @property
+    def elapsed(self) -> float:
+        return self._elapsed
+
+    def _describe_method(self) -> str:
+        return ", ".join(f"{k}={v}" for k, v in self._method.items() if v is not None)
+
+    def __repr__(self) -> str:
+        with pd.option_context("display.width", 110, "display.max_columns", 20):
+            table = self._table.to_string(index=False)
+        return f"{type(self).__name__}: {self.title}\n  {self._describe_method()}\n{table}"
+
+    # -- storage ------------------------------------------------------------------------------
+
+    def to_dict(self) -> dict:
+        """Everything but the table, as JSON-safe data."""
+        return {
+            "kind": self.kind,
+            "question": self._spec,
+            "method": self._method,
+            "data_key": self._data_key,
+            "computed_at": self._computed_at.isoformat(),
+            "versions": self._versions,
+            "elapsed": self._elapsed,
+        }
+
+    def save(self, path: str | Path, overwrite: bool = False) -> Path:
+        """
+        Saves the result on its own, as one `.synr` file (an uncompressed zip of `manifest.json`,
+        `result.json` and `table.parquet`). Reload with `synaptome.load_result`.
+
+        Parameters
+        ----------
+        path: str | Path
+            Must end with `.synr`.
+
+        overwrite: bool, optional
+            Replace an existing result file (default False). Other files are never replaced.
+
+        Returns
+        -------
+        Path
+        """
+        path = Path(path)
+        if path.suffix != SUFFIX:
+            raise ValueError(f"A result is saved as a {SUFFIX} file, got {path.name!r}.")
+        if path.exists():
+            if not overwrite:
+                raise FileExistsError(f"{path} exists. Pass overwrite=True to replace it.")
+            if not _is_result_file(path):
+                raise FileExistsError(f"{path} exists and isn't a synaptome result: it is never replaced.")
+        manifest = {
+            "format": RESULT_FORMAT,
+            "format_version": RESULT_FORMAT_VERSION,
+            "kind": self.kind,
+            "synaptome_version": self._versions.get("synaptome"),
+        }
+        buffer = io.BytesIO()
+        self._table.to_parquet(buffer, index=False)
+        content = {
+            "manifest.json": _dumps(manifest),
+            "result.json": _dumps(self.to_dict()),
+            "table.parquet": buffer.getvalue(),
+        }
+
+        def write(target: Path) -> None:
+            with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_STORED) as zf:
+                for name, data in content.items():
+                    zf.writestr(name, data)
+
+        atomic_replace(path, write)
+        return path
+
+
+def load_result(path: str | Path, study: Study | None = None) -> Result:
+    """
+    Loads a result saved with `Result.save`.
+
+    Parameters
+    ----------
+    path: str | Path
+
+    study: Study, optional
+        Rebuilds the result's question on this study (`result.question`). Without it, only
+        `result.question_spec` is available. Loading doesn't check the data: use `study.verify(result)`.
+
+    Returns
+    -------
+    Result
+        Of the kind saved (e.g. `EstimateResult`).
+    """
+    path = Path(path)
+    if not path.is_file():
+        raise FileNotFoundError(f"No result file at {path}.")
+    if not _is_result_file(path):
+        raise ValueError(f"{path} isn't a synaptome result file (.synr).")
+    with zipfile.ZipFile(path) as zf:
+        manifest = json.loads(zf.read("manifest.json"))
+        if manifest["format_version"] > RESULT_FORMAT_VERSION:
+            raise ValueError(
+                f"{path} was written by a newer synaptome (result format {manifest['format_version']}); "
+                f"upgrade synaptome to read it."
+            )
+        meta = json.loads(zf.read("result.json"))
+        table = pd.read_parquet(io.BytesIO(zf.read("table.parquet")))
+    cls = _KINDS.get(meta["kind"], Result)
+    question = study.question(meta["question"]) if study is not None else None
+    return cls(
+        meta["question"],
+        meta["method"],
+        table,
+        meta["data_key"],
+        dt.datetime.fromisoformat(meta["computed_at"]),
+        meta["versions"],
+        meta["elapsed"],
+        question=question,
+    )
+
+
+def _dumps(data: Any) -> bytes:
+    return json.dumps(data, indent=2, default=json_default).encode()
+
+
+def _is_result_file(path: Path) -> bool:
+    try:
+        with zipfile.ZipFile(path) as zf:
+            return json.loads(zf.read("manifest.json")).get("format") == RESULT_FORMAT
+    except (zipfile.BadZipFile, KeyError, ValueError, OSError):
+        return False

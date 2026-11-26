@@ -263,12 +263,28 @@ An estimate answers "how large", with no hypothesis. Each estimator is one regis
 | per group | `mean`, `median`, `proportion` |
 | per pair, unstandardized | `mean_diff`, `hodges_lehmann`, `prop_diff`, `odds_ratio` |
 | per pair, standardized | `cohens_d`, `hedges_g`, `cohens_dz`, `hedges_gz`, `rank_biserial`, `cles` |
-| omnibus | `eta_squared`, `partial_eta_squared`, `epsilon_squared`, `kendalls_w` |
+| omnibus (with omnibus tests, step 12) | `eta_squared`, `partial_eta_squared`, `epsilon_squared`, `kendalls_w` |
 
 ### 7.1 Intervals
 `ci="analytic"` (t, signed-rank, binomial, Wilson, Newcombe; error for estimators that have none),
 `"bootstrap"` (any estimator; `n_boot`, `seed`, `interval="percentile" | "basic" | "bca"`), or `None`.
-`level` defaults to 0.95. With an ordered unit, `mean_diff`'s analytic interval uses the effective sample size.
+`confidence` defaults to 0.95 (named so to avoid the unit "level"). With an ordered unit (`unit="time"`),
+only `mean` and `mean_diff` have an analytic interval (t with the effective sample size) and the bootstrap
+is refused, since resampling single time points ignores their serial correlation. `basic` is refused for
+bounded estimators (proportions, CLES, rank-biserial, odds ratio). Bootstrap is seeded (`seed=0` by
+default, recorded in the result).
+
+What each estimator requires (refused otherwise):
+
+| Estimator | Design | Scale of the analysed values |
+|---|---|---|
+| `mean`, `median` | per group | interval+ / ordinal+, not binary |
+| `proportion` | per group | binary |
+| `mean_diff`, `hodges_lehmann` | per pair, paired or independent | interval+ (a shift needs meaningful differences) |
+| `cohens_d`, `hedges_g` / `cohens_dz`, `hedges_gz` | independent / paired | interval+ |
+| `rank_biserial` | paired or independent | ordinal+ |
+| `cles` | independent | ordinal+ |
+| `prop_diff`, `odds_ratio` | paired | binary |
 
 ### 7.2 Tests reuse estimates
 A test reports its effect sizes by calling the same estimators, so a test's effect size and the standalone
@@ -304,7 +320,7 @@ A result is a plain value: the study never holds it.
 | `table` | one row per pair / group / cluster: statistic, p, p corrected, significant, effect sizes, CIs, n |
 | `correction`, `alpha` | applied correction |
 | `data_key` | the question's data fingerprint at computation time |
-| `computed_at`, `versions` | timestamps and software versions |
+| `computed_at`, `versions`, `elapsed` | timestamps, software versions, compute time (s) |
 | `timing` | `"before data"` / `"after data"`: the question's `specified_at` vs the `added_at` of what it read |
 
 Behaviour:
@@ -315,7 +331,8 @@ Behaviour:
   Plots and helpers raise when it fails.
 - `result.differences()` (paired): the per-unit differences behind the test; `result.draws()` (bootstrap):
   the draws behind the p-value and interval.
-- `result.save(path)` / `syn.load_result(path)`: optional, a result on its own (JSON + Parquet table).
+- `result.save(path)` / `syn.load_result(path, study=None)`: optional, a result on its own: one `.synr`
+  file (an uncompressed zip of `manifest.json`, `result.json`, `table.parquet`).
 - `repr` shows the question's title, the method and the table.
 
 ## 10. Plots (`plot/`)
@@ -475,6 +492,20 @@ study.plot.comparison(r, annotate=("stars", "effect"))
   result is memoized on the question; `study.question(q)` asks it again on the current data.
 - *(2026-11-26)* `study.compare` / `compare_along` / `distribution` / `question` are thin entry points that
   import `questions` inside the method: the one upward reference from `study/`, like `save` to `io/`.
+- *(2026-11-26)* Interval coverage is `confidence=` (not `level`, which names unit levels); the engine keeps
+  `level`. Estimator requirements refuse, never warn (guard rails are a feature).
+- *(2026-11-26)* Hodges–Lehmann requires an interval scale: it estimates a shift. Ordinal outcomes get
+  `median`, `rank_biserial`, `cles`. `prop_diff` / `odds_ratio` are matched-pairs only for now.
+- *(2026-11-26)* Bootstrap: seeded by default (`seed=0`); refused with an ordered unit (iid resampling
+  ignores serial correlation); `basic` refused for bounded estimators. Upstream replicates are used
+  automatically with `ci="bootstrap"` when the outcome has one replicate variable (`replicates=` picks
+  one, `False` resamples). Jackknife variables for BCa acceleration are deferred (acceleration 0).
+- *(2026-11-26)* The estimate runner (`estimates/`) returns plain tables; `EstimateResult` lives in
+  `results/`, and `q.estimate` imports it inside the method (results sit above estimates).
+- *(2026-11-26)* A saved result is one `.synr` file (zip, stored): `manifest.json`, `result.json`
+  (question spec, method, `data_key`, times, versions), `table.parquet`. Loading without a study keeps the
+  question as its spec; `study.verify(result)` rebuilds it on the study and compares `data_key`.
+- *(2026-11-26)* Step 11 records compute time as `elapsed`; `timing` (before / after data) is step 13.
 
 ## 15. Deferred (optional)
 - `Associate` questions: correlation and OLS (dummy coding, standardized betas);

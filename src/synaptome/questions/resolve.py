@@ -49,9 +49,12 @@ def resolve(
     reference: Any = None,
     pairs: Sequence[tuple] | None = None,
     higher_is_better: bool | None = None,
+    keep: Sequence[str] = (),
 ) -> Resolved:
     """
-    Resolves a question on `study`. See `Question` for the meaning of each role.
+    Resolves a question on `study`. See `Question` for the meaning of each role. `keep` names extra
+    dimensions of the outcome to keep unreduced in the table (used to resolve replicate draws exactly like
+    the outcome they replicate).
 
     Returns
     -------
@@ -148,7 +151,7 @@ def resolve(
             )
 
     # -- dimensions: kept, reduced, or down to one coordinate ---------------------------------------------
-    kept = {n for n in (by, along, unit if unit_is_dim else None) if n in dims}
+    kept = {n for n in (by, along, unit if unit_is_dim else None, *keep) if n in dims}
     for name in dims:
         if name in kept or name in spec:
             continue
@@ -188,6 +191,7 @@ def resolve(
         *unit_keys,
         *([by] if by is not None and by not in unit_keys else []),
         *([along] if along else []),
+        *[k for k in keep if k in dims],
     ]
     table = frame[[*columns, outcome]].dropna().reset_index(drop=True)
     if by is not None and isinstance(table[by].dtype, pd.CategoricalDtype):
@@ -208,7 +212,9 @@ def resolve(
         if kind != "distribution":
             pair_list = _pairs(by, groups, reference, pairs)
             for a, b in pair_list:
-                n_per_pair[(a, b)] = _pair_n(table, unit_keys, by, along, outcome, a, b, role != "between")
+                n_per_pair[(a, b)] = _pair_n(
+                    table, unit_keys, by, along, outcome, a, b, role != "between", keep
+                )
 
     along_coords = tuple(sorted(table[along].unique().tolist())) if along else ()
     if along is not None and len(along_coords) < 2:
@@ -425,14 +431,14 @@ def _pairs(by, groups, reference, pairs) -> tuple:
     return tuple(combinations(groups, 2))
 
 
-def _pair_n(table, unit_keys, by, along, outcome, a, b, paired) -> int:
+def _pair_n(table, unit_keys, by, along, outcome, a, b, paired, keep=()) -> int:
     keys = list(unit_keys)
     rows = table[table[by].isin([a, b])]
     if not paired:
         if along:
             rows = _complete_curves(rows, keys, along, table[along].nunique())
         return int(rows[keys].drop_duplicates().shape[0])
-    index = [*keys, *([along] if along else [])]
+    index = [*keys, *([along] if along else []), *keep]
     wide = rows.pivot(index=index, columns=by, values=outcome).reindex(columns=[a, b]).dropna()
     if along:
         counts = wide.groupby(level=keys).size()
