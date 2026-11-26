@@ -37,7 +37,7 @@ src/synaptome/
 | Notebook | Created in | Extended in |
 |---|---|---|
 | `00_setup` | 8 | whenever installation changes (PyPI release in 16) |
-| `01_quickstart` | 6b | 10, 12a, 14 (always the shortest path to a first result) |
+| `01_quickstart` | 6b | 10, 12a, 14b (always the shortest path to a first result) |
 | `02_units_and_variables` | 6b | 8 (replicate variables) |
 | `03_adding_values` | 6b | — |
 | `04_selecting_and_reshaping` | 6b | 8 (`table(reduce=...)`) |
@@ -49,7 +49,7 @@ src/synaptome/
 | `10_tests_and_corrections` | 12a | 12b (omnibus) |
 | `11_comparing_along_a_dimension` | 12b | 14 |
 | `12_preregistration` | 13 | — |
-| `13_plotting` | 14 | — |
+| `13_plotting` | 14a | 14b (result views) |
 
 ## Done
 
@@ -205,22 +205,31 @@ It depends only on step 10, so it may move ahead of 11–12.
   format still loads; timing "before data" when the question precedes the values, "after data" otherwise.
 - **Tutorial:** create `12_preregistration`; extend `05_save_and_share`.
 
-### 14. Plots
-- [ ] `figure.py` (`Plot`), `style.py` (font size, stable group → colour mapping), `_draw.py`, `_data.py`
-- [ ] Data views: box, violin, bar, point, strip, line, scatter, distribution, histogram; `violin` /
-      `strip` of a per-source variable pooled over units or one panel per unit; `scatter(identity=True)`
-- [ ] New data views (TODO.md P1–P2): `ecdf(var, hue=..., subset=...)`, pooled or per unit with a median
-      curve; `agreement(var, by=..., reference=...)` (Bland–Altman: mean vs difference, bias, 95% limits)
-- [ ] Result views: comparison (paired: one point per unit per group, lines joining a unit's points),
-      differences, along, estimate, normality, omnibus; `annotate=`; verification before drawing
+### 14a. Plot infrastructure and data views
+Step 14 was split on 2026-11-26 (DESIGN §14): 14a = `Plot`, style, data views; 14b = result views.
+- [x] `figure.py` (`Plot`), `style.py` (font size, stable group → colour mapping), `_draw.py`, `_data.py`
+- [x] Data views: box, violin, bar, point, strip, line, scatter, distribution, histogram; `violin` /
+      `strip` of a per-source variable pooled over units, or one value per unit (`unit=`);
+      `scatter(pair=(a, b), identity=True)`
+- [x] New data views (TODO.md P1–P2): `ecdf(var, hue=..., subset=..., per_unit=...)`, pooled or per unit
+      with a median curve; `agreement(var, by=..., reference=...)` (Bland–Altman: bias, 95% limits)
+- [x] seaborn dropped from the runtime dependencies
+- **Tests:** every view runs on toy data and returns a `Plot` whose `data` / `points` hold the numbers drawn;
+  Bland–Altman against a hand computation; ECDF against `numpy` sorting; `ci` equals `q.estimate`;
+  colours stable across figures and subsets; three image baselines with `pytest-mpl` (`pytest --mpl`).
+- **Tutorial:** create `13_plotting`.
+
+### 14b. Result views
+- [ ] Result views: comparison (paired: one point per unit per group, lines joining a unit's points;
+      significance brackets), differences, along (clusters shaded), estimate, normality, omnibus;
+      `annotate=`; verification before drawing (refuse a stale result)
 - [ ] `estimate` forest plot of several results in one figure, one row per result × pair, labelled by
       question title (TODO.md P1)
-- Reference: mindmap `metric/plot.py`, `_draw.py`, `_plotdata.py`
-- **Tests:** every view runs on toy data and returns a `Plot` whose `data` holds the numbers drawn;
-  Bland–Altman bias and limits against a hand computation; ECDF against `numpy` sorting;
-  result views refuse a stale result; brackets only on significant pairs; colours stable across figures;
-  a few image baselines with `pytest-mpl`.
-- **Tutorial:** create `13_plotting`; add figures to `01`, `10` and `11`.
+- Reference: mindmap `metric/plot.py` (`group_comparison`, `paired_differences`, `cluster_permutation`,
+  `estimate`), `_draw.py` (`brackets`, `cluster_spans`), `_plotdata.py` (annotations)
+- **Tests:** every result view runs on toy results; result views refuse a stale result; brackets only on
+  significant pairs; annotation text against the result table; forest rows per result × pair.
+- **Tutorial:** extend `13_plotting`; add figures to `01`, `10` and `11`.
 
 ### 15. Docs
 - [ ] README quickstart (level 0 in 10 lines)

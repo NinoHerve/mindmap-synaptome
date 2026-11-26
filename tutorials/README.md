@@ -28,5 +28,6 @@ To check that every notebook runs (as CI does): `pip install -e ".[dev]"`, then 
 | 10 | [Tests and corrections](10_tests_and_corrections.ipynb) | Tests per pair with effect sizes, one-sided and margin tests, refused tests, omnibus tests, normality and `describe`, Holm within and across results, `vs()`, serial correlation, tables for papers |
 | 11 | [Comparing along a dimension](11_comparing_along_a_dimension.ipynb) | Curves per unit, estimates per coordinate, the cluster permutation test, correction families, `verdict` and `curve` |
 | 12 | [Pre-registration](12_preregistration.ipynb) | Questions written before the data, stored in the study; results timed "before data" / "after data" / "not pre-specified"; logged amendments |
+| 13 | [Plotting](13_plotting.ipynb) | Data views: pooled vs one value per unit, centers and intervals, lines, ECDF, Bland–Altman, scatter with identity, styles and stable colours |
 
-Coming with later releases: plotting.
+Coming with later releases: figures of results (comparisons, forest plots, clusters).

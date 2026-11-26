@@ -57,25 +57,25 @@ Folded into `PLAN.md` on 2026-11-26: each item below names the step that carries
 
 ### P1: main figures
 
-- [ ] *(PLAN 14)* **`comparison` view, paired:** one point per subject per group, lines joining a subject's
+- [ ] *(PLAN 14b)* **`comparison` view, paired:** one point per subject per group, lines joining a subject's
   points, significance brackets, `annotate=("stars", "effect", "counts")`.
-- [ ] *(PLAN 14)* **`violin` / `strip` data views** of a per-source variable, pooled over subjects or one panel
+- [x] *(PLAN 14a)* **`violin` / `strip` data views** of a per-source variable, pooled over subjects or one panel
   per subject (`unit=` collapse optional).
-- [ ] *(PLAN 14)* **New: ECDF view** (`study.plot.ecdf(var, hue=..., subset=...)`), pooled or per subject with a
+- [x] *(PLAN 14a)* **New: ECDF view** (`study.plot.ecdf(var, hue=..., subset=...)`), pooled or per subject with a
   median curve. This is the clearest figure for "mindmap's per-source error is below the baseline's
   for X% of sources": the baseline's and mindmap's curves on one axis.
-- [ ] *(PLAN 14)* **`estimate` forest plot of several results** in one figure (e.g. mindmap vs baseline for
+- [ ] *(PLAN 14b)* **`estimate` forest plot of several results** in one figure (e.g. mindmap vs baseline for
   EEG / magnetometers / gradiometers, plus mindmap vs watershed), one row per result × pair, with
   labels taken from the question titles.
 
 ### P2: secondary analyses and figures
 
-- [ ] *(PLAN 10, 12b done; 14 for the view)* **`compare_along` + `cluster_permutation` (paired) + `along` view:** RDM / lnMAG per depth bin
+- [ ] *(PLAN 10, 12b done; 14b for the view)* **`compare_along` + `cluster_permutation` (paired) + `along` view:** RDM / lnMAG per depth bin
   (distance of the source to the inner skull), curves per comparison, the bins where mindmap
   differs from the baseline marked.
-- [ ] *(PLAN 14)* **`scatter` with an identity line** (`identity=True`), e.g. skull thickness of each method vs
+- [x] *(PLAN 14a: `scatter(pair=..., identity=True)`)* **`scatter` with an identity line** (`identity=True`), e.g. skull thickness of each method vs
   FLASH, one point per subject.
-- [ ] *(PLAN 14)* **New: Bland–Altman view** (`study.plot.agreement(var, by=method, reference="flash")`):
+- [x] *(PLAN 14a: `agreement`)* **New: Bland–Altman view** (`study.plot.agreement(var, by=method, reference="flash")`):
   mean vs difference, with the bias and 95% limits of agreement. It's the standard figure for
   agreement between methods.
 

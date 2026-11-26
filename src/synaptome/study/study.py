@@ -68,6 +68,13 @@ class Study:
         return self.info.title
 
     @property
+    def plot(self):
+        """Figures of this study's values (`study.plot.box(...)`, ...); see `synaptome.plot`."""
+        from ..plot import PlotAccessor
+
+        return PlotAccessor(self)
+
+    @property
     def protocol(self) -> Protocol:
         """The plan, including the pre-specified questions (`protocol.add_question`)."""
         return self._protocol

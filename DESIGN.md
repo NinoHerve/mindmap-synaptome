@@ -404,15 +404,26 @@ Behaviour:
 unpacks as `fig, ax`, and accepts `ax=`.
 
 - **Data views**, by variable name: `box`, `violin`, `bar`, `point`, `strip`, `line`, `scatter`,
-  `distribution`, `histogram`. Common arguments: `x`, `hue`, `unit` (collapse to one value per unit),
-  `subset`, `center` (`mean` / `median`), `interval` (`iqr`, `sd`, `sem`, `ci`).
+  `distribution`, `histogram`, `ecdf`, `agreement` (Bland–Altman). Common arguments: `x`, `hue` (a dimension,
+  a unit level, or a variable at the level or above, joined), `subset`, `reduce`, `unit` (collapse to one
+  value per unit, with `unit_reduce`), `center` (`mean` / `median` / `proportion`), `interval` (`iqr`, `sd`,
+  `sem`, `ci`: the estimator's own interval, so it equals `q.estimate`'s).
+- **Data views pool, and say so.** Dimensions and levels not on the axes are pooled (every value drawn);
+  the default title and `Plot.data.attrs["pooled"]` state it ("8,664 values from 16 subjects, pooled over
+  source"). `unit=` gives one value per unit. Statistics stay guarded in questions; a figure only shows.
+- `scatter(var, x, pair=(a, b), identity=True)`: one point per unit, its value at `x=a` against `x=b`, with
+  the y = x line. `agreement(var, by, reference)`: pairs matched by unit and remaining coordinates, bias =
+  mean difference (competitor − reference), limits = bias ± 1.96 SD. `ecdf(var, per_unit=level)`: one faint
+  curve per unit and the median of the units' ECDFs.
 - **Result views**, by result: `comparison` (groups with significance brackets), `differences` (paired
   differences, or bootstrap draws), `along` (curves with significant clusters), `estimate` (forest plot),
   `normality`, `omnibus`. They verify the result, then draw `result.question.data`, so the plot shows exactly
   what was tested. `annotate=("stars", "p", "effect", "n_eff", "winrate", "counts")` picks the text; the
   center and interval default to the ones matching the test.
-- Style: one font size and a stable group → colour mapping across figures; `palette`, `labels`, per-layer
-  `*_kws`.
+- Style: one font size (`syn.plot.set_style` / `style`) and a stable group → colour mapping across
+  figures: a level's colour is its position among all levels of the variable in the study (declared
+  categories, else sorted), not among those drawn; `palette`, `labels`, per-layer `*_kws`. Plain
+  matplotlib: every number drawn is computed by synaptome (`_data.py`), `_draw.py` only renders.
 
 ## 11. Storage: `.syn`
 
@@ -613,6 +624,16 @@ study.plot.comparison(r, annotate=("stars", "effect"))
   analytic interval and ignore upstream replicates.
 - *(2026-11-26)* A refusal lists alternatives of the same kind (pairwise for a pairwise test, omnibus for an
   omnibus test).
+- *(2026-11-26)* Step 14 is split: 14a = `Plot`, style, data views (incl. ECDF, Bland–Altman, scatter with
+  identity); 14b = result views, `annotate=`, verification before drawing.
+- *(2026-11-26)* Data views pool what isn't on the axes and say so (title, `Plot.data.attrs["pooled"]`)
+  instead of refusing like questions: a distribution of every source is a legitimate figure, and the
+  guard rails stay with the statistics.
+- *(2026-11-26)* seaborn is dropped: plain matplotlib, so a figure can't show another summary than the one
+  in `Plot.data`. Colours are stable by position among all levels of the variable. `synaptome.plot` is
+  imported lazily, so `import synaptome` doesn't load matplotlib.
+- *(2026-11-26)* Image baselines (pytest-mpl, classic style) for box, ECDF and agreement, compared only with
+  `pytest --mpl`; the default run executes the views and checks `Plot.data`.
 - *(2026-11-26)* `hypotheses.Test` sets `__test__ = False`, so pytest never collects it from a user's test
   file that imports it.
 

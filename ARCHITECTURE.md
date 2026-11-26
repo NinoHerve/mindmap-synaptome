@@ -75,6 +75,7 @@ calls it; `estimates/` and `hypotheses/` call it on a question's data.
 | Estimates | `src/synaptome/estimates/` | `registry.py`: one `Estimator` per estimator (family `group` / `pair` / `omnibus`, designs, scales per design, `min_groups`, binary, engine function, analytic interval, bounded, `flip`); `requirements.py`: checks shared with tests (scale wording, fitting estimators, serial-correlation summary, `assume_independent`); `run.py`: `compute_estimate` checks the estimator against `q.design` (guard rails naming alternatives) and computes rows with analytic / bootstrap / upstream-replicate intervals (optionally returning the draws); `group_samples` builds one sample per group for omnibus statistics | `engine`, `questions` |
 | Tests | `src/synaptome/hypotheses/` | `registry.py`: one `Test` per test (answers, designs, scales, binary, engine call, params, default effect sizes, ordered-unit rule, `offset`, `result` kind, `min_groups`, default correction); `run.py`: `compute_test` checks the test against `q.design` and dispatches on its result kind: per pair on `q.pair_data` (pairwise), once on all groups (omnibus), per pair on curves (cluster), per group or per pair of differences (normality); effect sizes through `compute_estimate`; `correction_columns`, `cluster_correction` | `engine`, `estimates`, `questions` |
 | Results | `src/synaptome/results/` | `base.py`: `Result` (question spec, method, table, extra tables, `data_key`, times, versions), `to_frame` / `to_markdown`, `.synr` save, `load_result`; `estimate.py`: `EstimateResult` with `vs()`, `run_estimate`; `tested.py`: `TestResult`, `RowsResult` (`correct` of one p per row); `pairwise.py`: `PairwiseResult` (`vs`, `differences`, `draws`); `omnibus.py`, `normality.py`; `cluster.py`: `ClusterResult` (`correct(family=)`, `verdict`, `curve`, `null`, `vs`); `describe.py`: `DescribeResult`, `run_describe`; `run.py`: `run_test` (result type from the registry); `correct.py`: `syn.correct` (one family across results); `format.py`: APA p values, estimate cells, Markdown tables and notes for every type; `timing.py`: `timing(question)` (registration vs first data) stamped on every result | `estimates`, `hypotheses`, `io/_atomic` |
+| Plots | `src/synaptome/plot/` | `accessor.py`: `PlotAccessor` (`study.plot`), the data views; `_data.py`: the frame a view draws (`view_frame`: subset, reduce, unit collapse, pooling record), summaries (`ci` through the estimator registry), box statistics, ECDF, Bland–Altman; `_draw.py`: matplotlib renderers, no statistics; `style.py`: font size, stable colours; `figure.py`: `Plot` | `study` (public API), `estimates`, `_utils` |
 | Helpers | `src/synaptome/_utils.py` | JSON-safe conversion, filter freezing/serialization, `match_values` (subset/select matching) | — |
 
 ### Engine files
@@ -189,6 +190,16 @@ larger. Placeholder packages for the later layers (`hypotheses/`, `plot/`, and t
    gives the registration; the variables read are the resolved definitions; "before data" when the
    registration precedes the earliest `first_added_at` among them.
 
+### Drawing a data view
+
+1. **`study.plot.violin("error", x="method", subset=...)`**: the `study.plot` property imports `plot/`
+   lazily and returns a `PlotAccessor`.
+2. **`_data.view_frame`** reads `study.to_df(var, with_=..., reduce=...)`, filters with `subset`, collapses to
+   one value per `unit` if asked, and records what is pooled (values, units, dimensions left).
+3. **`_data.summary_table`** computes what is drawn (centers, intervals, box statistics); colours come from
+   `style.colors` (position among all levels of the variable).
+4. **`_draw`** renders those numbers only; the view returns a `Plot` with `data`, `points` and `artists`.
+
 ## 4. Data model
 
 ```mermaid
@@ -265,6 +276,10 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
 - **Change pre-specified questions or amendments** → `Protocol.add_question` / `remove_question` / `match`
   in `study/protocol.py`; their storage in `_write_tree` / `load` (`io/syn.py`); the timing rule in
   `results/timing.py` (and `timing_note` in `results/format.py`).
+- **Add or change a data view** → `plot/accessor.py` (arguments, layout), `plot/_data.py` (numbers),
+  `plot/_draw.py` (artists). Keep statistics out of `_draw.py`. Baselines: regenerate with
+  `pytest --mpl-generate-path=tests/unit/baseline -k image` and check the images.
+- **Change colours or fonts** → `plot/style.py` (`colors`, `set_style`, `STYLE`).
 - **Change formatted tables** → `results/format.py` (`format_p`, `format_number`, `pretty_pairwise`,
   `pretty_estimate`, the notes); `Result.to_frame` / `to_markdown` in `results/base.py`.
 - **Change what a result stores or how `.synr` is written** → `results/base.py` (`to_dict`, `save`,
@@ -317,6 +332,8 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
   omnibus test; normality tests are diagnostics, uncorrected by default.
 - **Timing is recorded by synaptome, not declared.** "Before data" compares the protocol's own registration
   time with the first time each variable read got values; amendments are logged and re-timed.
+- **Figures compute nothing they don't report.** Plain matplotlib (no seaborn); `_data.py` computes every
+  number drawn and `Plot.data` returns it. Data views pool and say so; questions guard the statistics.
 - **Corrections make new results.** `result.correct` and `syn.correct([...])` (one family pooled across
   results, e.g. per sensor type) never change a result in place; the family is recorded in
   `method["correction"]`.
@@ -360,6 +377,8 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
   coordinates whose t passes the cluster-forming threshold; its **mass** is the sum of their t.
 - **Registration / amendment**: a question pre-specified in the protocol, with the time synaptome recorded;
   a logged replacement or removal of one. **Timing**: before data / after data / not pre-specified / unknown.
+- **Data view / `Plot`**: a figure of a variable's values (`study.plot.<view>`), and what it returns (axes,
+  numbers drawn, artists). **Pooled**: values of dimensions or levels not on the axes drawn together.
 - **`assume_independent`**: the recorded statement that positions along an ordered unit are independent.
 - **Dimension scale**: `Dim.scale`; numeric coordinates are interval by default, others nominal.
 - **Toy study / planted effect**: a generated study from `synaptome.datasets`, and a true difference (or a
