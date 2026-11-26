@@ -5,8 +5,9 @@
 > what each variable means (a strict data dictionary), and the values themselves. A `Study` can be saved as an
 > open `.syn` file (Parquet + JSON) and handed to a collaborator. A separate, array-level statistics engine
 > (`engine/`) provides the tests, estimators, confidence intervals, bootstrap, corrections and cluster
-> permutation that analyses will use. Questions, estimates, tests, results and plots are designed
-> (`DESIGN.md`) and have placeholder packages, but are not built yet.
+> permutation that analyses will use. `datasets/` builds toy studies with planted effects, one per study
+> design. Questions, estimates, tests, results and plots are designed (`DESIGN.md`) and have placeholder
+> packages, but are not built yet.
 
 ## 1. Big picture
 
@@ -39,7 +40,7 @@ calls it yet.
 
 | Component | Path | Responsibility | Talks to |
 |---|---|---|---|
-| Public API | `src/synaptome/__init__.py` | Exports `Study`, `concat`, `load`, `peek`, `InferenceNotice` | `study`, `io` |
+| Public API | `src/synaptome/__init__.py` | Exports `Study`, `concat`, `load`, `peek`, `InferenceNotice`, `datasets` | `study`, `io`, `datasets` |
 | Study | `src/synaptome/study/study.py` | Container; `add`/`add_units`, views (`to_df`, `table`, `describe`, with `reduce=` and joins up the hierarchy), manipulation (`select`, `drop`, `rename`, `copy`, `concat`), `save` | all of `study/`, `io/syn.py` |
 | Reducers | `src/synaptome/study/reduce.py` | `parse_reduce`, `reduce_dim`, `reduce_level`: named reductions (`mean` … `slope`, `auc`, `("at", c)`) on long tables | — |
 | Unit hierarchy | `src/synaptome/study/units.py` | Levels as a DAG (nesting and crossing), shorthand parser (`"a > b"`, `"t < s * x"`), unit id tables, internal unit keys, path resolution between levels | — |
@@ -50,6 +51,7 @@ calls it yet.
 | Storage | `src/synaptome/io/syn.py` | `.syn` writer/reader, `peek`, partial `load(variables=...)` | `study/*` |
 | Atomic writes | `src/synaptome/io/_atomic.py` | `atomic_replace`: write elsewhere, then swap in | — |
 | Engine | `src/synaptome/engine/` | Hypothesis tests, estimators and effect sizes, analytic and bootstrap intervals, p-value correction, effective sample size, cluster permutation | NumPy/SciPy only |
+| Toy studies | `src/synaptome/datasets/toy.py` | Eight seeded generators (`case_control`, `crossover`, `longitudinal`, `simulation_benchmark`, `timepoint_pairing`, `repeated_trials`, `crossed`, `method_comparison`), each returning a fully defined `Study`; planted effects (real and null) in `study.info.extra["planted"]` | `study` (public API only) |
 | Helpers | `src/synaptome/_utils.py` | JSON-safe conversion, filter freezing/serialization | — |
 
 ### Engine files
@@ -67,7 +69,7 @@ calls it yet.
 Each estimator follows one signature per family: one sample `f(x)`, paired `f(x, y, paired=True)` (or
 `f(x, y)` for paired-only estimators), independent `f(a, b)`. Positive always means the first sample is
 larger. Placeholder packages for the later layers (`questions/`, `estimates/`, `hypotheses/`, `results/`,
-`plot/`, `datasets/`) hold only a docstring naming the step that builds them.
+`plot/`) hold only a docstring naming the step that builds them.
 
 ## 3. Main flow: adding values, then saving
 
@@ -141,6 +143,9 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
 - **Change how bootstrap intervals or p-values are read from draws** → `engine/bootstrap.py`
   (`bootstrap_interval` and `bootstrap_pvalue` must stay consistent with each other).
 - **Add a study-level field** (ethics, funding, …) → `study/info.py` or `study/protocol.py`.
+- **Add or change a toy study** → `datasets/toy.py` (export it in `datasets/__init__.py`). It must define
+  every variable explicitly, list its planted effects (with at least one null) in the docstring and in
+  `_planted(...)` entries, and get a recovery test in `tests/unit/test_datasets_toy.py`.
 - **Change a public API used in a tutorial** → update the notebook in `tutorials/` in the same change.
   Notebooks are committed without outputs; `tutorials/README.md` lists them in order.
 
@@ -171,6 +176,13 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
 - **Upstream resampling is a replicate variable, not a unit level.** Draws aren't independent units;
   `replicates_of` links them to the variable they resample.
 - **synaptome never processes data.** Values arrive already derived; provenance is documented, not run.
+- **Toy studies carry their own truth.** Planted effects live in `study.info.extra["planted"]`, shaped like
+  the question that recovers them (`outcome`, `by`, `contrast`, `value`, optional `subset` / `reduce` /
+  `unit` / `along`), so they survive save/load and tests read them instead of hard-coding numbers.
+- **Scale (2026-11, laptop).** `method_comparison(n_sources=7000)`, about 1.95 M values, the size of the
+  mindmap-bem manuscript: generating and adding 0.9 s, `to_df(reduce={"source": "median"})` 0.1 s, `save`
+  0.3 s (19 MB), `load` 0.8 s (0.4 s for one variable). Adding one subject at a time costs about 4x one
+  batch, since each `add` merges with what is stored; append per subject or run, not per sample.
 
 ## 7. Glossary
 
@@ -186,6 +198,8 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
 - **Reduction**: collapsing a dimension or a unit level to one value with a named reducer (`reduce=`).
 - **Inferred definition**: a definition guessed from the first values and flagged with `InferenceNotice`.
 - **`.syn`**: the storage layout, as a folder or an uncompressed zip.
+- **Toy study / planted effect**: a generated study from `synaptome.datasets`, and a true difference (or a
+  null, 0) built into it on purpose, recorded in `study.info.extra["planted"]`.
 
 ## 8. Testing strategy
 
@@ -199,9 +213,9 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
 ## 9. Further reading
 
 - `DESIGN.md`: the agreed model and API, including the planned analyses, results and plots.
-- `PLAN.md`: the build order. Steps 0–7 (everything described above) and 6b (tutorials) are done.
+- `PLAN.md`: the build order. Steps 0–9 (everything described above) and 6b (tutorials) are done.
 - `tutorials/`: notebook 00 covers installation; 01–05 walk through the study, units, variables (including replicate variables),
-  values, views (including `reduce=`) and storage; 06 covers the engine on plain arrays.
+  values, views (including `reduce=`) and storage; 06 covers the engine on plain arrays; 07 the toy studies.
 
 ---
 <!-- architecture-skill metadata — keep at bottom; used by /architecture updates -->

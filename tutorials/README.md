@@ -22,6 +22,7 @@ To check that every notebook runs (as CI does): `pip install -e ".[dev]"`, then 
 | 04 | [Selecting and reshaping](04_selecting_and_reshaping.ipynb) | Views as DataFrames; reducing curves and repetitions (`reduce=`); `select`, `drop`, `rename`, `copy`, `concat` |
 | 05 | [Save and share](05_save_and_share.ipynb) | Identity, protocol, attachments; `.syn` files, `peek`, partial loading |
 | 06 | [Array statistics](06_array_statistics.ipynb) | Tests with margins, estimates and intervals, bootstrap, correction, cluster permutation on plain arrays |
+| 07 | [Toy studies](07_toy_studies.ipynb) | Ready-made studies for eight common designs from `synaptome.datasets`, and the effects planted in them |
 
-Coming with later releases: toy studies, questions, estimates, tests and corrections,
+Coming with later releases: questions, estimates, tests and corrections,
 comparing along a dimension, pre-registration, and plotting.

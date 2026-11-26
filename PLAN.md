@@ -103,12 +103,20 @@ src/synaptome/
 - **Tutorial:** extend `02` (replicate variables) and `04` (`table(reduce=...)`).
 
 ### 9. Toy studies (`synaptome.datasets`)
-- [ ] One generator per study type in DESIGN §13 with planted effects: case-control, crossover,
+- [x] One generator per study type in DESIGN §13 with planted effects: case-control, crossover,
       longitudinal two groups, simulation benchmark (with replicate variable), timepoint pairing,
       repeated trials, crossed subjects × stimuli
-- [ ] Seeded, documented (planted effects listed in each docstring), small by default, size parameters
+- [x] A method-comparison study shaped like the mindmap-bem manuscript (TODO.md): one level (`subject`),
+      every factor a dimension (`method` incl. a baseline, `sensors`), a ragged per-subject `source`
+      dimension, an ordered `depth_bin` dimension, one method missing for some subjects, a bool validity
+      variable; an effect planted in some `sensors` strata and not in others
+- [x] Seeded, documented (planted effects listed in each docstring), small by default, size parameters
+- [x] Scale check at the manuscript's size (~2 M values, ragged `source`): `add` (per subject and in one
+      batch), `to_df(reduce={"source": "median"})`, `save`, `load`; fix any hot spot, record timings in
+      ARCHITECTURE.md
 - **Tests:** each generator is deterministic for a seed, valid (definitions, units), and saves/loads;
-  planted means and differences recovered within tolerance by plain pandas.
+  planted means and differences recovered within tolerance by plain pandas; one `slow` test at the
+  manuscript's size.
 - **Tutorial:** create `07_toy_studies`; switch notebooks 01–06 to toy data where it simplifies them.
 
 ### 10. Questions
@@ -120,10 +128,14 @@ src/synaptome/
 - [ ] `fingerprint.py`: `data_key` of the resolved table + definitions; `study.verify(...)` hook
 - [ ] `Compare` (`by`, `reference` / `pairs`, `higher_is_better`), `CompareAlong` (`along`), `Distribution`
 - [ ] Entry points `study.compare`, `study.compare_along`, `study.distribution`
+- [ ] Manuscript case (TODO.md P0): `compare(outcome, by=<dim>, reference=..., subset={"sensors": "eeg"},
+      reduce={"source": "median"}, higher_is_better=False)` on the method-comparison toy study, with
+      per-pair complete cases (a method missing for some subjects)
 - **Tests:** design detection on every toy study (paired vs independent as DESIGN §13 says); analysis
   table equals a hand-built pandas table; per-pair complete cases; each guard rail raises; `data_key`
   unchanged by row order or unrelated variables, changed by any value or definition it read;
-  `to_dict`/`from_dict` round trip rebuilds the same data.
+  `to_dict`/`from_dict` round trip rebuilds the same data; per-pair n on the method-comparison study
+  (all subjects vs the baseline, fewer vs the method with gaps).
 - **Tutorial:** create `08_questions`; extend `01_quickstart` with a first question.
 
 ### 11. Estimates and results base
@@ -146,15 +158,23 @@ src/synaptome/
       requirement checks with clear errors; serial-correlation warning; effect sizes through `estimates/`
 - [ ] `PairwiseResult` (`correct`, `vs`, `differences`, `draws`), `OmnibusResult`, `NormalityResult`,
       `DescribeResult`, `ClusterResult` (`correct(family=)`, per-pair verdict)
+- [ ] Correction across several results (TODO.md P0): one family made of results of several questions,
+      e.g. `syn.correct([r_eeg, r_mag, r_grad], "holm")` returning corrected results, or a stratifying
+      role on the question (one row per stratum × pair). **Settle the API before coding** (public API).
+- [ ] Formatted tables (TODO.md P0): `result.to_markdown()` / `to_frame(pretty=True)`: rounded
+      statistics, APA p values (`< .001`), "estimate [CI]" in one column, n per row; for every result type
 - Reference: mindmap `metric/results.py` (`PairwiseResult.vs`, `ClusterResult.correct`), `metric/stat.py`
 - **Tests:** each test equals the engine on the question's table; incompatible test / effect size
   combinations raise; warning on ordered-unit pairing; a test's effect size equals the standalone estimate;
   `correct` matches `engine.correct_pvalues` and leaves the original untouched; cluster families; planted
-  toy effects found, nulls not.
+  toy effects found, nulls not; a family across results equals `engine.correct_pvalues` on the pooled
+  p values; formatted tables on hand-checked numbers (rounding, `< .001`, CI brackets).
 - **Tutorial:** create `10_tests_and_corrections` and `11_comparing_along_a_dimension`; extend `01`
   (first test) and `08` (one question, several tests).
 
 ### 13. Protocol and storage of questions
+Time-sensitive (TODO.md P3): the manuscript's "before data" timing needs this before its metrics run.
+It depends only on step 10, so it may move ahead of 11–12.
 - [ ] `protocol.add_question(q, status=...)`, `protocol.questions[title]` rebuilt on the study
 - [ ] `.syn`: `questions/<title>.json`; format version bump; round-trip tests
 - [ ] Timing report on results (`before data` / `after data`)
@@ -164,11 +184,17 @@ src/synaptome/
 
 ### 14. Plots
 - [ ] `figure.py` (`Plot`), `style.py` (font size, stable group → colour mapping), `_draw.py`, `_data.py`
-- [ ] Data views: box, violin, bar, point, strip, line, scatter, distribution, histogram
-- [ ] Result views: comparison, differences, along, estimate, normality, omnibus; `annotate=`;
-      verification before drawing
+- [ ] Data views: box, violin, bar, point, strip, line, scatter, distribution, histogram; `violin` /
+      `strip` of a per-source variable pooled over units or one panel per unit; `scatter(identity=True)`
+- [ ] New data views (TODO.md P1–P2): `ecdf(var, hue=..., subset=...)`, pooled or per unit with a median
+      curve; `agreement(var, by=..., reference=...)` (Bland–Altman: mean vs difference, bias, 95% limits)
+- [ ] Result views: comparison (paired: one point per unit per group, lines joining a unit's points),
+      differences, along, estimate, normality, omnibus; `annotate=`; verification before drawing
+- [ ] `estimate` forest plot of several results in one figure, one row per result × pair, labelled by
+      question title (TODO.md P1)
 - Reference: mindmap `metric/plot.py`, `_draw.py`, `_plotdata.py`
 - **Tests:** every view runs on toy data and returns a `Plot` whose `data` holds the numbers drawn;
+  Bland–Altman bias and limits against a hand computation; ECDF against `numpy` sorting;
   result views refuse a stale result; brackets only on significant pairs; colours stable across figures;
   a few image baselines with `pytest-mpl`.
 - **Tutorial:** create `13_plotting`; add figures to `01`, `10` and `11`.
@@ -185,5 +211,9 @@ src/synaptome/
 - [ ] v0.1.0 on PyPI (trusted publishing via GitHub Actions)
 
 ## Later (optional)
+- One-sample tests and estimates (TODO.md Later): Wilcoxon signed-rank and t against a value, with HL /
+  mean and CI (the engine has the pieces; needs a question kind or `Compare` against a constant)
+- `mcnemar` is already in step 12's registry (DESIGN §6); TODO.md's binary paired example is its test case
+
 See DESIGN §15: `Associate` (correlation, OLS), mixed models, custom registry entries, locking
 pre-specified questions, measurement kinds, power simulation, Frictionless export.

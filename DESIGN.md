@@ -432,6 +432,9 @@ study.plot.comparison(r, annotate=("stars", "effect"))
 - *(2026-11-26)* "Unit" means a statistical unit only (`study.units`, a question's `unit`). The unit of
   measurement of a variable or dimension is `measurement_unit`; definitions saved with the former key `unit`
   still load, and `define` / `update` with `unit=` raise pointing to the new name.
+- *(2026-11-26)* Toy studies (`synaptome.datasets`) are plain-noun functions (`crossover(..., seed=0)`) returning
+  a new `Study`. Their planted effects, nulls included, are stored in `study.info.extra["planted"]`, so the
+  truth travels with the study through save/load and tests read it instead of hard-coding it.
 
 ## 15. Deferred (optional)
 - `Associate` questions: correlation and OLS (dummy coding, standardized betas);
