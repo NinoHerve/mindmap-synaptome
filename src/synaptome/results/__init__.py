@@ -4,6 +4,16 @@ Results: answers to questions, as plain values that carry their question, settin
 """
 
 from .base import RESULT_FORMAT, RESULT_FORMAT_VERSION, Result, load_result
+from .correct import correct
 from .estimate import EstimateResult
+from .pairwise import PairwiseResult
 
-__all__ = ["RESULT_FORMAT", "RESULT_FORMAT_VERSION", "EstimateResult", "Result", "load_result"]
+__all__ = [
+    "RESULT_FORMAT",
+    "RESULT_FORMAT_VERSION",
+    "EstimateResult",
+    "PairwiseResult",
+    "Result",
+    "correct",
+    "load_result",
+]

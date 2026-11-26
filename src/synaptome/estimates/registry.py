@@ -32,8 +32,9 @@ class Estimator:
         `"group"` (one value per group) or `"pair"` (one value per pair of groups, `a - b`).
     designs: tuple[str, ...]
         For pair estimators: `"paired"` and / or `"independent"`. Group estimators: `("any",)`.
-    scales: tuple[str, ...]
-        Scales of the analysed values it accepts.
+    scales: tuple[str, ...] | dict
+        Scales of the analysed values it accepts; a dict `{design: scales}` when they differ per design
+        (read them with `scales_for`).
     binary: bool | None
         True: needs a binary outcome; False: refuses one; None: either.
     functions: dict
@@ -56,7 +57,7 @@ class Estimator:
     name: str
     family: str
     designs: tuple[str, ...]
-    scales: tuple[str, ...]
+    scales: tuple[str, ...] | Mapping[str, tuple[str, ...]]
     binary: bool | None
     functions: Mapping[str, Callable[..., float]]
     intervals: Mapping[str, Callable[..., tuple[float, float]]] = field(default_factory=dict)
@@ -70,6 +71,12 @@ class Estimator:
             raise ValueError(f"Unknown estimator family {self.family!r}. Choose from {list(FAMILIES)}.")
         if self.flip is not None and self.flip not in FLIPS:
             raise ValueError(f"Unknown flip {self.flip!r}. Choose from {list(FLIPS)}.")
+
+    def scales_for(self, design: str) -> tuple[str, ...]:
+        """The scales accepted for `design` (`"paired"`, `"independent"` or `"any"`)."""
+        if isinstance(self.scales, Mapping):
+            return tuple(self.scales.get(design, ()))
+        return tuple(self.scales)
 
     def has_interval(self, design: str) -> bool:
         """Whether an analytic interval exists for `design` (`"paired"`, `"independent"` or `"any"`)."""
@@ -227,7 +234,8 @@ ESTIMATORS: dict[str, Estimator] = {
             "rank_biserial",
             "pair",
             ("paired", "independent"),
-            _ORDINAL_PLUS,
+            # Paired, it ranks the differences, which needs meaningful differences.
+            {"paired": _INTERVAL_PLUS, "independent": _ORDINAL_PLUS},
             False,
             {"paired": _paired(engine.rank_biserial), "independent": engine.rank_biserial},
             bounded=True,

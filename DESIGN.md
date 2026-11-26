@@ -57,7 +57,7 @@ arithmetic for tests and estimates.
 | `study/` | `Study`: info, protocol, unit hierarchy, variable dictionary, values, attachments, views and manipulation. |
 | `io/` | `.syn` save / load / peek. |
 | `questions/` | `Question` kinds; resolution of roles into a design and an analysis table; the data fingerprint. |
-| `hypotheses/` | Test registry (what each test requires and reports) and the runner producing results. |
+| `hypotheses/` | Test registry (what each test requires and reports) and the runner producing test tables. It calls `estimates/` for effect sizes (§7.2): the one sideways reference between the two. |
 | `estimates/` | Estimator registry (per group, per pair) and the runner producing estimates with intervals. |
 | `results/` | Result types: `PairwiseResult`, `OmnibusResult`, `ClusterResult`, `NormalityResult`, `DescribeResult`, `EstimateResult`. |
 | `plot/` | `study.plot`: data views and result views, returning `Plot`. |
@@ -207,8 +207,12 @@ The question refuses what its design makes invalid, with an error naming the pro
 - `reference` or `pairs` naming groups that don't exist after `subset`;
 - `along` that isn't an ordered dimension of the outcome.
 
-It warns, without refusing, when a test that assumes independent observations pairs on an ordered axis
-(serial correlation: use `ttest_ess`).
+With an ordered unit (`unit="time"`: positions along one recording), the observations are serially
+correlated. Tests and intervals that assume independent observations are refused, with the measured
+effective sample size in the message; `ttest_ess` and the `mean` / `mean_diff` intervals (which use the
+effective sample size) are not. `assume_independent=True` overrides the refusal, and is recorded in the
+result and its formatted tables; it is refused when the unit is a level (levels are independent by
+declaration, which synaptome never checks).
 
 ### 5.5 Serialization
 Questions have no file of their own. They serialize (`to_dict` / `from_dict`) only to be **recorded**: inside
@@ -226,10 +230,10 @@ Each test is one **registry entry** (`hypotheses/registry.py`):
 |---|---|
 | `name` | e.g. `"wilcoxon"` |
 | `answers` | question kinds it answers (`Compare`, `CompareAlong`, `Distribution`) |
-| `requires` | design conditions: `paired` / `independent`, `k == 2` / `k >= 3`, outcome scales, `binary`, `ordered_unit` |
+| `designs`, `scales`, `binary`, `ordered_unit`, `offset` | design conditions: `paired` / `independent`, outcome scales, binary outcome, refused with (or made for) an ordered unit, whether it takes an `offset` |
 | `function` | the `engine/` function that computes it |
 | `params` | the parameters it accepts and their defaults (`offset`, `alternative`, `zero_method`, `n_boot`, ...) |
-| `effect_sizes` | the effect sizes it may report (first = default), all computed through `estimates/` |
+| `effect_sizes` | the effect sizes it reports by default, all computed through `estimates/` |
 | `result` | the result type it produces |
 
 Built-in tests:
@@ -241,9 +245,19 @@ Built-in tests:
 | `CompareAlong` | `cluster_permutation` (sign flips) | `cluster_permutation` (label shuffles) |
 | `Distribution` | `shapiro`, `normaltest` | |
 
-- A pairwise test runs once per pair of the question, each on its own complete cases.
+- A pairwise test runs once per pair of the question, each on its own complete cases. Step 12a provides
+  the two-group tests (`Compare`); omnibus, cluster and normality tests come in 12b.
+- Default effect sizes: `wilcoxon` / `mannwhitneyu` → `rank_biserial`, `hodges_lehmann`; `paired_ttest` →
+  `mean_diff`, `hedges_gz`; `ttest` / `welch` → `mean_diff`, `hedges_g`; `ttest_ess` → `mean_diff`;
+  `mcnemar` → `odds_ratio`. Defaults the design doesn't allow are left out (no Hodges–Lehmann shift of an
+  ordinal outcome); `effect_sizes=` asks for any pair estimator the design allows, `()` for none. Each
+  comes with its analytic interval when it has one, at `confidence = 1 - alpha`.
+- Requirements: `wilcoxon`, `paired_ttest`, `ttest_ess`, `ttest`, `welch` need an interval or ratio
+  scale (the signed-rank test ranks differences); `mannwhitneyu` an ordinal one or above; `mcnemar` a
+  binary outcome and no `offset`; `ttest_ess` an ordered unit; `bootstrap` whatever its estimator needs.
 - `offset` and `alternative` define the hypothesis (`group_a - group_b` vs `offset`): superiority by a
-  margin, non-inferiority. Effect sizes always describe the raw difference; only the p-value moves.
+  margin, non-inferiority. Effect sizes always describe the raw difference; only the p-value moves. The
+  `bootstrap` test's default `offset` is its estimator's null (0; 0.5 for CLES; 1 for an odds ratio).
 - `bootstrap` tests any estimator: p-value and interval from the same draws, so they always agree
   (percentile / basic / BCa, bias diagnostics in the table).
 - `correction` is applied on return (default `"holm"`, a no-op with one comparison); see §8.
@@ -270,7 +284,8 @@ An estimate answers "how large", with no hypothesis. Each estimator is one regis
 `"bootstrap"` (any estimator; `n_boot`, `seed`, `interval="percentile" | "basic" | "bca"`), or `None`.
 `confidence` defaults to 0.95 (named so to avoid the unit "level"). With an ordered unit (`unit="time"`),
 only `mean` and `mean_diff` have an analytic interval (t with the effective sample size) and the bootstrap
-is refused, since resampling single time points ignores their serial correlation. `basic` is refused for
+is refused, since resampling single time points ignores their serial correlation, unless
+`assume_independent=True` (§5.4). `basic` is refused for
 bounded estimators (proportions, CLES, rank-biserial, odds ratio). Bootstrap is seeded (`seed=0` by
 default, recorded in the result).
 
@@ -282,14 +297,14 @@ What each estimator requires (refused otherwise):
 | `proportion` | per group | binary |
 | `mean_diff`, `hodges_lehmann` | per pair, paired or independent | interval+ (a shift needs meaningful differences) |
 | `cohens_d`, `hedges_g` / `cohens_dz`, `hedges_gz` | independent / paired | interval+ |
-| `rank_biserial` | paired or independent | ordinal+ |
+| `rank_biserial` | paired / independent | interval+ (it ranks the differences) / ordinal+ |
 | `cles` | independent | ordinal+ |
 | `prop_diff`, `odds_ratio` | paired | binary |
 
 ### 7.2 Tests reuse estimates
 A test reports its effect sizes by calling the same estimators, so a test's effect size and the standalone
-estimate are always identical. Restriction applies only to what a test bundles (§6 `effect_sizes`); any
-estimator the design allows can be asked of the question directly.
+estimate are always identical. A test bundles its defaults (§6), or any pair estimator the design allows
+(`effect_sizes=`).
 
 ### 7.3 Registered replicates
 When resampling happens upstream (e.g. spikes re-averaged per draw), the draws are stored as a replicate
@@ -304,6 +319,15 @@ Multiple-comparison correction transforms an existing result and never reruns a 
 ```python
 r2 = r.correct("fdr_bh", alpha=0.05)
 ```
+
+Several results form one family with `syn.correct`, e.g. one test per sensor type:
+
+```python
+r_eeg, r_mag, r_grad = syn.correct([r_eeg, r_mag, r_grad], "holm")
+```
+
+Every pair of every result is pooled; each new result records the family in `method["correction"]`
+(method, alpha, size, the titles of its members). NaN p values stay out of the family.
 
 Methods: `none`, `bonferroni`, `holm`, `fdr_bh`, `fdr_by`. A cluster result has two families: `"cluster"`
 (every cluster of every pair pooled) or `"pair"` (one p per pair, its smallest cluster p). New methods go in
@@ -332,7 +356,13 @@ Behaviour:
 - `result.differences()` (paired): the per-unit differences behind the test; `result.draws()` (bootstrap):
   the draws behind the p-value and interval.
 - `result.save(path)` / `syn.load_result(path, study=None)`: optional, a result on its own: one `.synr`
-  file (an uncompressed zip of `manifest.json`, `result.json`, `table.parquet`).
+  file (an uncompressed zip of `manifest.json`, `result.json`, `table.parquet`, and one `<name>.parquet`
+  per further table, e.g. the bootstrap test's `draws`).
+- `result.to_frame(pretty=True, digits=2, vs=False)` / `result.to_markdown(...)`: a table to read or to
+  put in a paper: statistics and estimates to `digits` decimals with true minus signs, p values in APA
+  style (`.032`, `< .001`, `> .999`), each estimate and its interval in one cell (`0.42 [0.12, 0.71]`),
+  n per row; Markdown adds a note on the method (test, sidedness and margin, correction family,
+  `assume_independent`). Written by synaptome, with no extra dependency.
 - `repr` shows the question's title, the method and the table.
 
 ## 10. Plots (`plot/`)
@@ -506,6 +536,26 @@ study.plot.comparison(r, annotate=("stars", "effect"))
   (question spec, method, `data_key`, times, versions), `table.parquet`. Loading without a study keeps the
   question as its spec; `study.verify(result)` rebuilds it on the study and compares `data_key`.
 - *(2026-11-26)* Step 11 records compute time as `elapsed`; `timing` (before / after data) is step 13.
+- *(2026-11-26)* Step 12 is split: 12a = two-group tests, `PairwiseResult`, corrections within and across
+  results, formatted tables (the manuscript's P0); 12b = omnibus tests and effect sizes, cluster
+  permutation, normality, describe.
+- *(2026-11-26)* Correcting across results is `syn.correct([r1, r2, r3], method)` (one pooled family, new
+  results), not a stratifying role on the question: questions stay one comparison each.
+- *(2026-11-26)* Serial correlation is refused, not warned about: an ordered unit refuses tests and
+  intervals that assume independence, naming the measured effective sample size, `ttest_ess` and the
+  recorded override `assume_independent=True`. synaptome can't tell whether positions are truly
+  independent, so the user states it; levels are independent by declaration and the override is refused
+  there. This replaces step 11's flat refusal for estimates.
+- *(2026-11-26)* The Wilcoxon signed-rank test and the paired rank-biserial correlation need an interval
+  scale (they rank differences); `Estimator.scales` may differ per design. Mann–Whitney, the independent
+  rank-biserial and CLES accept ordinal outcomes.
+- *(2026-11-26)* A test's effect-size intervals use `confidence = 1 - alpha`; default effect sizes the
+  design doesn't allow are left out silently, those asked by name are refused like `q.estimate`. Any pair
+  estimator the design allows can be bundled.
+- *(2026-11-26)* `vs()` on a test result flips `alternative` and `offset` with the effect sizes (so p values
+  don't change) and leaves out the test statistic, which isn't symmetric for every test.
+- *(2026-11-26)* `hypotheses.Test` sets `__test__ = False`, so pytest never collects it from a user's test
+  file that imports it.
 
 ## 15. Deferred (optional)
 - `Associate` questions: correlation and OLS (dummy coding, standardized betas);

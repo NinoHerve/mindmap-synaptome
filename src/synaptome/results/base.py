@@ -51,7 +51,7 @@ class Result:
     """
     An answer to a question: a value, never stored in the study.
 
-    Results are made by questions (`q.estimate(...)`, and tests from step 12), not directly.
+    Results are made by questions (`q.estimate(...)`, `q.test(...)`), not directly.
 
     Attributes
     ----------
@@ -84,6 +84,7 @@ class Result:
         versions: Mapping,
         elapsed: float,
         question: Question | None = None,
+        extras: Mapping[str, pd.DataFrame] | None = None,
     ) -> None:
         self._spec = dict(question_spec)
         self._method = dict(method)
@@ -93,6 +94,7 @@ class Result:
         self._versions = dict(versions)
         self._elapsed = float(elapsed)
         self._question = question
+        self._extras = {k: v.reset_index(drop=True) for k, v in (extras or {}).items()}
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
@@ -149,10 +151,85 @@ class Result:
             table = self._table.to_string(index=False)
         return f"{type(self).__name__}: {self.title}\n  {self._describe_method()}\n{table}"
 
+    def _replace(self, table: pd.DataFrame, method: Mapping) -> Result:
+        """A copy with another table and method (same question, data key and times)."""
+        return type(self)(
+            self._spec,
+            method,
+            table,
+            self._data_key,
+            self._computed_at,
+            self._versions,
+            self._elapsed,
+            question=self._question,
+            extras=self._extras,
+        )
+
+    # -- formatted tables ---------------------------------------------------------------------
+
+    def _pretty(self, digits: int, vs: bool) -> pd.DataFrame:
+        raise NotImplementedError
+
+    def _notes(self, vs: bool) -> list[str]:
+        return []
+
+    def to_frame(self, pretty: bool = False, digits: int = 2, vs: bool = False) -> pd.DataFrame:
+        """
+        The table, as data (`pretty=False`, a copy of `table`) or ready to show (`pretty=True`): numbers
+        rounded to `digits`, p values in APA style (`.032`, `< .001`), each estimate with its interval
+        in one cell (`0.42 [0.12, 0.71]`), and the counts per row.
+
+        Parameters
+        ----------
+        pretty: bool, optional
+            Format for reading (default False: the raw table).
+
+        digits: int, optional
+            Decimals of statistics and estimates (default 2). p values always have 3.
+
+        vs: bool, optional
+            Pair results only: one row per competitor of the question's reference, oriented so that
+            positive means the reference is better (see `vs()`).
+
+        Returns
+        -------
+        pd.DataFrame
+            Pretty: every cell a string.
+        """
+        from .format import check_digits
+
+        check_digits(digits)
+        if not pretty:
+            return self.vs() if vs else self.table
+        return self._pretty(digits, vs)
+
+    def to_markdown(self, digits: int = 2, vs: bool = False) -> str:
+        """
+        The formatted table (`to_frame(pretty=True)`) as a Markdown table, followed by a note on the method
+        (test, alternative, correction...), e.g. for a Quarto or Jupyter document.
+
+        Parameters
+        ----------
+        digits: int, optional
+            Decimals of statistics and estimates (default 2).
+
+        vs: bool, optional
+            Oriented on the question's reference (see `to_frame`).
+
+        Returns
+        -------
+        str
+        """
+        from .format import markdown_table
+
+        text = markdown_table(self.to_frame(pretty=True, digits=digits, vs=vs))
+        notes = self._notes(vs)
+        return text + ("\n\n*Note.* " + " ".join(notes) if notes else "")
+
     # -- storage ------------------------------------------------------------------------------
 
     def to_dict(self) -> dict:
-        """Everything but the table, as JSON-safe data."""
+        """Everything but the tables, as JSON-safe data."""
         return {
             "kind": self.kind,
             "question": self._spec,
@@ -161,12 +238,14 @@ class Result:
             "computed_at": self._computed_at.isoformat(),
             "versions": self._versions,
             "elapsed": self._elapsed,
+            "tables": sorted(self._extras),
         }
 
     def save(self, path: str | Path, overwrite: bool = False) -> Path:
         """
         Saves the result on its own, as one `.synr` file (an uncompressed zip of `manifest.json`,
-        `result.json` and `table.parquet`). Reload with `synaptome.load_result`.
+        `result.json`, `table.parquet` and one `<name>.parquet` per further table, e.g. the bootstrap
+        test's `draws`). Reload with `synaptome.load_result`.
 
         Parameters
         ----------
@@ -194,13 +273,13 @@ class Result:
             "kind": self.kind,
             "synaptome_version": self._versions.get("synaptome"),
         }
-        buffer = io.BytesIO()
-        self._table.to_parquet(buffer, index=False)
         content = {
             "manifest.json": _dumps(manifest),
             "result.json": _dumps(self.to_dict()),
-            "table.parquet": buffer.getvalue(),
+            "table.parquet": _parquet(self._table),
         }
+        for name, frame in self._extras.items():
+            content[f"{name}.parquet"] = _parquet(frame)
 
         def write(target: Path) -> None:
             with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_STORED) as zf:
@@ -242,6 +321,7 @@ def load_result(path: str | Path, study: Study | None = None) -> Result:
             )
         meta = json.loads(zf.read("result.json"))
         table = pd.read_parquet(io.BytesIO(zf.read("table.parquet")))
+        extras = {n: pd.read_parquet(io.BytesIO(zf.read(f"{n}.parquet"))) for n in meta.get("tables", [])}
     cls = _KINDS.get(meta["kind"], Result)
     question = study.question(meta["question"]) if study is not None else None
     return cls(
@@ -253,7 +333,14 @@ def load_result(path: str | Path, study: Study | None = None) -> Result:
         meta["versions"],
         meta["elapsed"],
         question=question,
+        extras=extras,
     )
+
+
+def _parquet(frame: pd.DataFrame) -> bytes:
+    buffer = io.BytesIO()
+    frame.to_parquet(buffer, index=False)
+    return buffer.getvalue()
 
 
 def _dumps(data: Any) -> bytes:

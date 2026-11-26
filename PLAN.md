@@ -37,17 +37,17 @@ src/synaptome/
 | Notebook | Created in | Extended in |
 |---|---|---|
 | `00_setup` | 8 | whenever installation changes (PyPI release in 16) |
-| `01_quickstart` | 6b | 10, 12, 14 (always the shortest path to a first result) |
+| `01_quickstart` | 6b | 10, 12a, 14 (always the shortest path to a first result) |
 | `02_units_and_variables` | 6b | 8 (replicate variables) |
 | `03_adding_values` | 6b | — |
 | `04_selecting_and_reshaping` | 6b | 8 (`table(reduce=...)`) |
 | `05_save_and_share` | 6b | 13 (pre-specified questions in `.syn`) |
 | `06_array_statistics` | 7 | — (the engine, usable without a study) |
 | `07_toy_studies` | 9 | — |
-| `08_questions` | 10 | 11, 12 |
+| `08_questions` | 10 | 11, 12a |
 | `09_estimates` | 11 | — |
-| `10_tests_and_corrections` | 12 | — |
-| `11_comparing_along_a_dimension` | 12 | 14 |
+| `10_tests_and_corrections` | 12a | 12b (omnibus) |
+| `11_comparing_along_a_dimension` | 12b | 14 |
 | `12_preregistration` | 13 | — |
 | `13_plotting` | 14 | — |
 
@@ -154,28 +154,42 @@ src/synaptome/
   `verify` true on unchanged data, false after `add(..., overwrite=True)`; result save/load round trip.
 - **Tutorial:** create `09_estimates`; extend `08_questions` (one question, several estimates).
 
-### 12. Tests and their results
-- [ ] `hypotheses/registry.py`: entries for the tests of DESIGN §6 (`answers`, `requires`, `params`,
-      `effect_sizes`, `result`)
+### 12a. Two-group tests, corrections, formatted tables
+Step 12 was split on 2026-11-26 (DESIGN §14): 12a carries the manuscript's P0.
+- [x] `hypotheses/registry.py`: the two-group tests of DESIGN §6 (`wilcoxon`, `paired_ttest`, `ttest_ess`,
+      `mcnemar`, `mannwhitneyu`, `ttest`, `welch`, `bootstrap`): `answers`, designs, scales, `params`,
+      default `effect_sizes`, `result`
+- [x] `hypotheses/run.py`: `q.test(name, alternative=, offset=, effect_sizes=, correction="holm",
+      alpha=0.05, assume_independent=False, **params)`; requirement checks with clear errors; effect sizes
+      through `estimates/` (shared checks in `estimates/requirements.py`)
+- [x] Serial correlation (replaces the planned warning): ordered unit refused with the measured effective
+      sample size, `ttest_ess` allowed, recorded override `assume_independent=True` (tests and estimates)
+- [x] `PairwiseResult` (`correct`, `vs`, `differences`, `draws`); extra tables (`draws`) in `.synr`
+- [x] Correction across several results (TODO.md P0): `syn.correct([r_eeg, r_mag, r_grad], "holm")`
+- [x] Formatted tables (TODO.md P0): `to_frame(pretty=True)` / `to_markdown()` for `PairwiseResult` and
+      `EstimateResult`: rounded statistics, APA p values, "estimate [CI]", n per row, a note on the method
+- [x] Per-design estimator scales: paired `rank_biserial` needs an interval scale, like `wilcoxon`
+- Reference: mindmap `metric/results.py` (`PairwiseResult.vs`), `metric/stat.py`
+- **Tests:** each test equals the engine on the question's pair data; incompatible test / effect size
+  combinations raise; ordered-unit refusal and override; a test's effect size equals the standalone
+  estimate; bootstrap p agrees with its interval; `correct` matches `engine.correct_pvalues` and leaves
+  the original untouched; a family across results equals `engine.correct_pvalues` on the pooled
+  p values (manuscript case: Holm over EEG / MAG / GRAD); planted toy effects found, nulls not;
+  formatted tables on hand-checked numbers (rounding, `< .001`, CI brackets).
+- **Tutorial:** create `10_tests_and_corrections`; extend `01` (first test) and `08` (one question,
+  several tests).
+
+### 12b. Omnibus, cluster, normality, describe
 - [ ] Omnibus effect sizes in `estimates/` (moved from step 11): `eta_squared`, `partial_eta_squared`,
       `epsilon_squared`, `kendalls_w`
-- [ ] `hypotheses/run.py`: `q.test(name, **params, effect_sizes=..., correction="holm", alpha=0.05)`;
-      requirement checks with clear errors; serial-correlation warning; effect sizes through `estimates/`
-- [ ] `PairwiseResult` (`correct`, `vs`, `differences`, `draws`), `OmnibusResult`, `NormalityResult`,
-      `DescribeResult`, `ClusterResult` (`correct(family=)`, per-pair verdict)
-- [ ] Correction across several results (TODO.md P0): one family made of results of several questions,
-      e.g. `syn.correct([r_eeg, r_mag, r_grad], "holm")` returning corrected results, or a stratifying
-      role on the question (one row per stratum × pair). **Settle the API before coding** (public API).
-- [ ] Formatted tables (TODO.md P0): `result.to_markdown()` / `to_frame(pretty=True)`: rounded
-      statistics, APA p values (`< .001`), "estimate [CI]" in one column, n per row; for every result type
-- Reference: mindmap `metric/results.py` (`PairwiseResult.vs`, `ClusterResult.correct`), `metric/stat.py`
-- **Tests:** each test equals the engine on the question's table; incompatible test / effect size
-  combinations raise; warning on ordered-unit pairing; a test's effect size equals the standalone estimate;
-  `correct` matches `engine.correct_pvalues` and leaves the original untouched; cluster families; planted
-  toy effects found, nulls not; a family across results equals `engine.correct_pvalues` on the pooled
-  p values; formatted tables on hand-checked numbers (rounding, `< .001`, CI brackets).
-- **Tutorial:** create `10_tests_and_corrections` and `11_comparing_along_a_dimension`; extend `01`
-  (first test) and `08` (one question, several tests).
+- [ ] Registry entries: `friedman`, `rm_anova`, `kruskal`, `anova` (3+ groups); `cluster_permutation`
+      (`CompareAlong`); `shapiro`, `normaltest` (`Distribution`)
+- [ ] `OmnibusResult`, `NormalityResult`, `DescribeResult`, `ClusterResult` (`correct(family=)`, per-pair
+      verdict); formatted tables for each
+- Reference: mindmap `metric/results.py` (`ClusterResult.correct`), `metric/stat.py`
+- **Tests:** each test equals the engine on the question's table; cluster families; planted curve effect
+  found in `longitudinal`, null weeks not; omnibus effect sizes against the engine.
+- **Tutorial:** create `11_comparing_along_a_dimension`.
 
 ### 13. Protocol and storage of questions
 Time-sensitive (TODO.md P3): the manuscript's "before data" timing needs this before its metrics run.
@@ -218,7 +232,7 @@ It depends only on step 10, so it may move ahead of 11–12.
 ## Later (optional)
 - One-sample tests and estimates (TODO.md Later): Wilcoxon signed-rank and t against a value, with HL /
   mean and CI (the engine has the pieces; needs a question kind or `Compare` against a constant)
-- `mcnemar` is already in step 12's registry (DESIGN §6); TODO.md's binary paired example is its test case
+- `mcnemar` is in step 12a's registry (DESIGN §6); TODO.md's binary paired example is its test case
 
 See DESIGN §15: `Associate` (correlation, OLS), mixed models, custom registry entries, locking
 pre-specified questions, measurement kinds, power simulation, Frictionless export.

@@ -83,6 +83,16 @@ class EstimateResult(Result):
             raise ValueError(f"No pair of this result involves {reference!r}.")
         return pd.DataFrame(rows)
 
+    def _pretty(self, digits: int, vs: bool) -> pd.DataFrame:
+        from .format import pretty_estimate
+
+        return pretty_estimate(self, digits, vs)
+
+    def _notes(self, vs: bool) -> list[str]:
+        from .format import estimate_notes
+
+        return estimate_notes(self, vs)
+
 
 def _flip(value: float, how: str | None) -> float:
     if value is None or (isinstance(value, float) and np.isnan(value)):
@@ -107,6 +117,7 @@ def run_estimate(
     seed: int | None = 0,
     interval: str = "bca",
     replicates: str | bool | None = None,
+    assume_independent: bool = False,
 ) -> EstimateResult:
     """Computes an estimate on `question` (see `Question.estimate`) and wraps it as an `EstimateResult`."""
     start = time.perf_counter()
@@ -119,6 +130,7 @@ def run_estimate(
         seed=seed,
         interval=interval,
         replicates=replicates,
+        assume_independent=assume_independent,
     )
     return EstimateResult(
         question.to_dict(),

@@ -196,13 +196,14 @@ def test_scale_refusals_name_what_fits(likert):
     q = likert.compare("item", by="cond")
     with pytest.raises(
         ValueError,
-        match=r"mean_diff needs an interval or ratio scale, but the values of 'item' are ordinal"
-        r".*\['rank_biserial'\]",
+        match=r"mean_diff needs an interval or ratio scale, but the values of 'item' are ordinal\. "
+        r"No estimator suits them yet\. Per-group estimators that suit them: \['median'\]",
     ):
         q.estimate("mean_diff")
     with pytest.raises(ValueError, match=r"hodges_lehmann needs an interval or ratio scale"):
         q.estimate("hodges_lehmann")
-    assert q.estimate("rank_biserial", ci=None).table["estimate"].notna().all()
+    with pytest.raises(ValueError, match=r"rank_biserial needs an interval or ratio scale"):
+        q.estimate("rank_biserial", ci=None)  # paired, it ranks the differences
     assert q.estimate("median").table["estimate"].tolist() == [2.0, 4.0]
     with pytest.raises(ValueError, match=r"needs numeric values.*stored as labels are not supported yet"):
         likert.compare("mood", by="cond").estimate("median")
@@ -278,11 +279,40 @@ def test_interval_refusals(crossover):
         q.estimate("rank_biserial", ci="bootstrap", interval="basic")
     tp = datasets.timepoint_pairing(n_subjects=1, n_times=20)
     ordered = tp.compare("correlation", by="method", unit="time")
-    with pytest.raises(ValueError, match="serially correlated: resampling them one by one"):
+    with pytest.raises(
+        ValueError,
+        match=r"serially correlated \(effective sample size \d+\.\d of 20 positions\): resampling them "
+        r"one by one.*assume_independent=True",
+    ):
         ordered.estimate("mean_diff", ci="bootstrap")
     with pytest.raises(ValueError, match="hodges_lehmann's interval assumes independent observations"):
         ordered.estimate("hodges_lehmann")
     assert ordered.estimate("hodges_lehmann", ci=None).table["estimate"].notna().all()
+
+
+def test_assume_independent_override():
+    tp = datasets.timepoint_pairing(n_subjects=1, n_times=20)
+    ordered = tp.compare("correlation", by="method", unit="time", reference="improved", pairs=None)
+    e = ordered.estimate("hodges_lehmann", assume_independent=True)
+    pair = ordered.pair_data("improved", "standard")
+    row = e.table[e.table["b"] == "standard"].iloc[0]
+    assert (row["ci_low"], row["ci_high"]) == pytest.approx(
+        engine.signed_rank_interval(pair["improved"] - pair["standard"])
+    )
+    assert e.method["assume_independent"] is True
+    boot = ordered.estimate(
+        "mean_diff", ci="bootstrap", n_boot=50, interval="percentile", assume_independent=True
+    )
+    assert "n_eff" not in boot.table.columns  # treated as independent: no effective sample size
+    assert "assume_independent" not in ordered.estimate("mean_diff").method
+
+
+def test_assume_independent_needs_an_ordered_unit(crossover):
+    q = crossover.compare("score", by="condition")
+    with pytest.raises(ValueError, match="assume_independent=True only applies when the unit is an ordered"):
+        q.estimate("mean_diff", assume_independent=True)
+    with pytest.raises(TypeError, match="`assume_independent` must be True or False"):
+        q.estimate("mean_diff", assume_independent="yes")
 
 
 @pytest.mark.parametrize(

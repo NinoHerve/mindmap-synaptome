@@ -42,16 +42,16 @@ Folded into `PLAN.md` on 2026-11-26: each item below names the step that carries
   - `study.compare(outcome, by=dim, reference=..., subset={"sensors": "eeg"}, reduce={"source": "median"}, higher_is_better=False)`;
   - paired design read from `by` being a dimension;
   - complete cases per pair.
-- [ ] **Steps 11–12, tests and estimates:** *(PLAN 11–12)*
+- [x] **Steps 11–12a, tests and estimates:** *(PLAN 11–12a)*
   - `q.test("wilcoxon", alternative="less" | "two-sided", offset=..., effect_sizes=("hodges_lehmann", "rank_biserial"))`;
   - Holm across pairs and across `sensors` (e.g. by `result.correct` on a combined family, see below);
   - `q.estimate("median", ...)` per group with a CI;
   - `result.table`, `result.vs()`.
-- [ ] *(PLAN 12)* **Correction across several results.** The main claim is tested once per sensor type
+- [x] *(PLAN 12a: `syn.correct`)* **Correction across several results.** The main claim is tested once per sensor type
   (EEG, magnetometers, gradiometers): 3 questions or 3 subsets, one family. Needed: a way to
   correct a set of results together, e.g. `syn.correct([r_eeg, r_mag, r_grad], "holm")`. Or one
   question with `sensors` as a stratifying role, giving one row per stratum × pair.
-- [ ] *(PLAN 12)* **Formatted tables for Quarto.** `result.to_markdown()` / `to_frame(pretty=True)`, with
+- [x] *(PLAN 12a)* **Formatted tables for Quarto.** `result.to_markdown()` / `to_frame(pretty=True)`, with
   rounded statistics, p values in APA style (`< .001`), "estimate [CI]" in one column and n per row.
   `index.qmd` will show many of them.
 
@@ -70,7 +70,7 @@ Folded into `PLAN.md` on 2026-11-26: each item below names the step that carries
 
 ### P2: secondary analyses and figures
 
-- [ ] *(PLAN 10, 12, 14)* **`compare_along` + `cluster_permutation` (paired) + `along` view:** RDM / lnMAG per depth bin
+- [ ] *(PLAN 10, 12b, 14)* **`compare_along` + `cluster_permutation` (paired) + `along` view:** RDM / lnMAG per depth bin
   (distance of the source to the inner skull), curves per comparison, the bins where mindmap
   differs from the baseline marked.
 - [ ] *(PLAN 14)* **`scatter` with an identity line** (`identity=True`), e.g. skull thickness of each method vs
@@ -92,7 +92,7 @@ Folded into `PLAN.md` on 2026-11-26: each item below names the step that carries
 - [ ] *(PLAN Later)* **One-sample tests** (Wilcoxon signed-rank and t against a value, with HL / mean and CI).
   Example: per-subject fraction of sources below the baseline vs 0.5. The engine only has two-sample
   paired tests. A workaround is a paired test against a constant column, which is clumsy.
-- [ ] *(PLAN 12)* **McNemar in the registry** for a binary paired outcome. Example: MNE acceptance, mindmap vs
+- [x] *(PLAN 12a)* **McNemar in the registry** for a binary paired outcome. Example: MNE acceptance, mindmap vs
   watershed (5 discordant subjects). The engine function exists.
 - [ ] *(PLAN Later, DESIGN §15)* **`Associate`** (deferred in DESIGN §15): correlation of the per-source leadfield error with
   the local skull-thickness error. Not blocking: the manuscript can bin and use `compare_along`

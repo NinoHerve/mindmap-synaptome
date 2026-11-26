@@ -77,8 +77,10 @@ def test_families_flips_and_requirements():
         for e in ESTIMATORS.values()
         if e.family == "pair" and e.name not in ("cles", "odds_ratio")
     )
-    assert "ordinal" not in get("hodges_lehmann").scales  # a shift needs meaningful differences
-    assert "ordinal" in get("rank_biserial").scales
+    assert "ordinal" not in get("hodges_lehmann").scales_for("paired")  # a shift needs differences
+    assert "ordinal" in get("rank_biserial").scales_for("independent")
+    assert "ordinal" not in get("rank_biserial").scales_for("paired")  # it ranks the differences
+    assert get("mean").scales_for("any") == ("interval", "ratio")
     assert {e.name for e in ESTIMATORS.values() if e.n_eff_interval} == {"mean", "mean_diff"}
     assert {e.name for e in ESTIMATORS.values() if e.bounded} == {
         "proportion",

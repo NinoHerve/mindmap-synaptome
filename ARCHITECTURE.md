@@ -25,15 +25,21 @@ flowchart LR
     engine[engine/<br/>plain arrays]
     question[Question · Design<br/>questions/]
     estimate[estimates/ registry + runner]
-    result[EstimateResult<br/>results/]
+    test[hypotheses/ registry + runner]
+    result[EstimateResult · PairwiseResult<br/>results/]
     synr[(.synr file)]
 
     user -->|add, add_units, to_df, select| study
     user -->|compare, compare_along, distribution| question
     question -->|to_df, units, reducers| study
     question -->|q.estimate| estimate
+    question -->|q.test| test
+    test -->|effect sizes| estimate
+    test -->|engine tests| engine
     estimate -->|engine functions| engine
     estimate --> result
+    test --> result
+    user -->|syn.correct| result
     result <-->|save / load_result| synr
     result -.->|study.verify| study
     study --> units
@@ -46,14 +52,14 @@ flowchart LR
 
 `Study` is the only object users normally touch. It owns four parts that know nothing about each other's
 internals: the unit hierarchy, the variable dictionary, the value store, and descriptive metadata. `io/syn.py`
-reads and writes the whole thing. `engine/` is standalone. It works on NumPy arrays, and nothing in `study/`
-calls it yet.
+reads and writes the whole thing. `engine/` is standalone: it works on NumPy arrays, and nothing in `study/`
+calls it; `estimates/` and `hypotheses/` call it on a question's data.
 
 ## 2. Components
 
 | Component | Path | Responsibility | Talks to |
 |---|---|---|---|
-| Public API | `src/synaptome/__init__.py` | Exports `Study`, `concat`, `load`, `peek`, `InferenceNotice`, `datasets` | `study`, `io`, `datasets` |
+| Public API | `src/synaptome/__init__.py` | Exports `Study`, `concat`, `load`, `peek`, `InferenceNotice`, `datasets`, `load_result`, `correct` | `study`, `io`, `datasets`, `results` |
 | Study | `src/synaptome/study/study.py` | Container; `add`/`add_units`, views (`to_df`, `table`, `describe`, with `reduce=` and joins up the hierarchy), manipulation (`select`, `drop`, `rename`, `copy`, `concat`), `save` | all of `study/`, `io/syn.py` |
 | Reducers | `src/synaptome/study/reduce.py` | `parse_reduce`, `reduce_dim`, `reduce_level`: named reductions (`mean` … `slope`, `auc`, `("at", c)`) on long tables | — |
 | Unit hierarchy | `src/synaptome/study/units.py` | Levels as a DAG (nesting and crossing), shorthand parser (`"a > b"`, `"t < s * x"`), unit id tables, internal unit keys, path resolution between levels | — |
@@ -66,8 +72,9 @@ calls it yet.
 | Engine | `src/synaptome/engine/` | Hypothesis tests, estimators and effect sizes, analytic and bootstrap intervals, p-value correction, effective sample size, cluster permutation | NumPy/SciPy only |
 | Toy studies | `src/synaptome/datasets/toy.py` | Eight seeded generators (`case_control`, `crossover`, `longitudinal`, `simulation_benchmark`, `timepoint_pairing`, `repeated_trials`, `crossed`, `method_comparison`), each returning a fully defined `Study`; planted effects (real and null) in `study.info.extra["planted"]` | `study` (public API only) |
 | Questions | `src/synaptome/questions/` | `Question` base (`base.py`: roles, validation, `to_dict`/`from_dict`, memoized `design` / `data` / `data_key`, `pair_data`); kinds `Compare`, `CompareAlong`, `Distribution`; `resolve.py` (subset → reduce → paired/independent → analysis table, guard rails); `design.py` (`Design`); `fingerprint.py` (`data_key`) | `study` (public API: `to_df`, `units`, reducers) |
-| Estimates | `src/synaptome/estimates/` | `registry.py`: one `Estimator` per estimator (family, designs, scales, binary, engine function, analytic interval, bounded, `flip`); `run.py`: `compute_estimate` checks the estimator against `q.design` (guard rails naming alternatives) and computes rows with analytic / bootstrap / upstream-replicate intervals | `engine`, `questions` |
-| Results | `src/synaptome/results/` | `base.py`: `Result` (question spec, method, table, `data_key`, times, versions), `.synr` save, `load_result`; `estimate.py`: `EstimateResult` with `vs()`, `run_estimate` | `estimates`, `io/_atomic` |
+| Estimates | `src/synaptome/estimates/` | `registry.py`: one `Estimator` per estimator (family, designs, scales per design, binary, engine function, analytic interval, bounded, `flip`); `requirements.py`: checks shared with tests (scale wording, fitting estimators, serial-correlation summary, `assume_independent`); `run.py`: `compute_estimate` checks the estimator against `q.design` (guard rails naming alternatives) and computes rows with analytic / bootstrap / upstream-replicate intervals (optionally returning the draws) | `engine`, `questions` |
+| Tests | `src/synaptome/hypotheses/` | `registry.py`: one `Test` per two-group test (designs, scales, binary, engine call, params, default effect sizes, ordered-unit rule, `offset`); `run.py`: `compute_test` checks the test against `q.design`, runs it per pair on `q.pair_data`, adds effect sizes through `compute_estimate`, corrects across pairs | `engine`, `estimates`, `questions` |
+| Results | `src/synaptome/results/` | `base.py`: `Result` (question spec, method, table, extra tables, `data_key`, times, versions), `to_frame` / `to_markdown`, `.synr` save, `load_result`; `estimate.py`: `EstimateResult` with `vs()`, `run_estimate`; `pairwise.py`: `PairwiseResult` (`correct`, `vs`, `differences`, `draws`), `run_test`; `correct.py`: `syn.correct` (one family across results); `format.py`: APA p values, estimate cells, Markdown tables and notes | `estimates`, `hypotheses`, `io/_atomic` |
 | Helpers | `src/synaptome/_utils.py` | JSON-safe conversion, filter freezing/serialization, `match_values` (subset/select matching) | — |
 
 ### Engine files
@@ -150,6 +157,21 @@ larger. Placeholder packages for the later layers (`hypotheses/`, `plot/`, and t
    `data_key`, time and versions. `result.save()` writes a `.synr` zip; `study.verify(result)` rebuilds the
    question on the current study and compares `data_key`.
 
+### Running a test
+
+1. **`q.test("wilcoxon", alternative="less")`** (`questions/base.py`) imports `results/pairwise.py` and calls
+   `run_test`.
+2. **`hypotheses/run.compute_test`** looks the test up (`hypotheses/registry.py`) and checks it against
+   `q.design`: kind (`compare`), paired / independent, binary, scale, the ordered-unit rule (refused with the
+   measured effective sample size unless `assume_independent=True`; `ttest_ess` only there), `offset`.
+3. Per pair, the engine test runs on `q.pair_data(a, b)`; `bootstrap` instead takes its estimator's draws from
+   `compute_estimate(..., return_draws=True)` and reads the p value with `engine.bootstrap_pvalue`. Effect
+   sizes are `compute_estimate` tables joined on the pair, so they equal `q.estimate`. The p values are
+   corrected across the pairs (`engine.correct_pvalues`).
+4. `run_test` wraps it in a `PairwiseResult` (the draws as an extra table, saved in `.synr`).
+   `result.correct(...)` and `syn.correct([...])` (one family across results) return new results;
+   `to_markdown()` / `to_frame(pretty=True)` format it through `results/format.py`.
+
 ## 4. Data model
 
 ```mermaid
@@ -208,10 +230,21 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
   (`study/variables.py`), the scale checks in `reduce_dim` (`study/reduce.py`).
 - **Add an estimator** → an `Estimator` entry in `estimates/registry.py` (engine function per design,
   analytic interval if any, scales, `bounded`, `flip`); the runner and `vs()` pick it up.
-- **Change an estimator guard rail** → `_check_requirements` in `estimates/run.py`.
+- **Change an estimator guard rail** → `_check_requirements` in `estimates/run.py`; wording shared with
+  tests (scales, serial correlation, `assume_independent`) in `estimates/requirements.py`.
+- **Add a two-group test** → an engine function (`engine/hypothesis.py`) and a `Test` entry in
+  `hypotheses/registry.py` (designs, scales, binary, params, default effect sizes); `compute_test` and
+  `PairwiseResult` pick it up. Give it a statistic symbol and a name in `results/format.py`.
+- **Change a test guard rail** → `_check_requirements` / `_check_offset` / `_effect_sizes` in
+  `hypotheses/run.py`.
+- **Change how p values are corrected or pooled** → `engine/correction.py` (methods),
+  `PairwiseResult.correct` (one result), `results/correct.py` (across results).
+- **Change formatted tables** → `results/format.py` (`format_p`, `format_number`, `pretty_pairwise`,
+  `pretty_estimate`, the notes); `Result.to_frame` / `to_markdown` in `results/base.py`.
 - **Change what a result stores or how `.synr` is written** → `results/base.py` (`to_dict`, `save`,
   `load_result`; bump `RESULT_FORMAT_VERSION` for incompatible changes).
-- **Change how `vs()` reorients** → `EstimateResult.vs` and `_flip` in `results/estimate.py`.
+- **Change how `vs()` reorients** → `EstimateResult.vs` and `_flip` in `results/estimate.py`,
+  `PairwiseResult.vs` in `results/pairwise.py` (also flips `alternative` and `offset`).
 - **Change a public API used in a tutorial** → update the notebook in `tutorials/` in the same change.
   Notebooks are committed without outputs; `tutorials/README.md` lists them in order.
 
@@ -250,6 +283,13 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
 - **Estimates refuse what doesn't fit.** Scale, binary outcome, design and serial correlation are checked
   before computing, and the error lists what fits: guard rails are a feature for users who aren't
   statisticians. Bootstrap is seeded by default, so every result is reproducible.
+- **Serial correlation is refused, with a recorded override.** An ordered unit (`unit="time"`) refuses tests
+  and intervals that assume independence, naming the effective sample size; `ttest_ess` is allowed, and
+  `assume_independent=True` is recorded in the result and its tables. synaptome can't check independence,
+  so the user states it.
+- **Corrections make new results.** `result.correct` and `syn.correct([...])` (one family pooled across
+  results, e.g. per sensor type) never change a result in place; the family is recorded in
+  `method["correction"]`.
 - **Results are values.** A result holds its question's spec and the `data_key` it read; nothing is cached
   in the study. `study.verify(result)` re-asks the question and compares keys.
 - **Toy studies carry their own truth.** Planted effects live in `study.info.extra["planted"]`, shaped like
@@ -281,7 +321,12 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
 - **`data_key`**: the fingerprint of the data a question read.
 - **Estimate / result**: an answer to "how large?" (`EstimateResult`), with `confidence` intervals; a result
   is a plain value with its question, method, table and `data_key`, saved alone as a `.synr` file.
-- **`vs()`**: a pair estimate reoriented around the reference so that positive means the reference is better.
+- **`vs()`**: a pair estimate or test reoriented around the reference so that positive means the reference is
+  better (a test's `alternative` and `offset` turn with it).
+- **Test / `PairwiseResult`**: an answer to "is there a difference?", one row per pair with p, corrected p,
+  verdict and effect sizes. **Family**: the p values corrected together (a result's pairs, or several results
+  with `syn.correct`).
+- **`assume_independent`**: the recorded statement that positions along an ordered unit are independent.
 - **Dimension scale**: `Dim.scale`; numeric coordinates are interval by default, others nominal.
 - **Toy study / planted effect**: a generated study from `synaptome.datasets`, and a true difference (or a
   null, 0) built into it on purpose, recorded in `study.info.extra["planted"]`.

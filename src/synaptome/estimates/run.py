@@ -14,7 +14,15 @@ import pandas as pd
 
 from .. import engine
 from ..questions.resolve import resolve
-from .registry import ESTIMATORS, Estimator, get
+from .registry import Estimator, get
+from .requirements import (
+    check_assume_independent,
+    design_key,
+    factor_words,
+    fitting_estimators,
+    scale_refusal,
+    serial_summary,
+)
 
 if TYPE_CHECKING:
     from ..questions import Question
@@ -22,10 +30,6 @@ if TYPE_CHECKING:
 __all__ = ["CI_METHODS", "compute_estimate"]
 
 CI_METHODS = ("analytic", "bootstrap", None)
-_WORDS = {
-    ("interval", "ratio"): "an interval or ratio",
-    ("ordinal", "interval", "ratio"): "an ordinal, interval or ratio",
-}
 
 
 def compute_estimate(
@@ -37,15 +41,23 @@ def compute_estimate(
     seed: int | None = 0,
     interval: str = "bca",
     replicates: str | bool | None = None,
-) -> tuple[pd.DataFrame, dict]:
+    assume_independent: bool = False,
+    return_draws: bool = False,
+) -> tuple[pd.DataFrame, dict] | tuple[pd.DataFrame, dict, list]:
     """
     Computes estimator `name` on `question`. See `Question.estimate` for the parameters.
 
+    Parameters
+    ----------
+    return_draws: bool, optional
+        Also return, per row of the table, the bootstrap draws and the BCa acceleration (`ci="bootstrap"`
+        only), for the bootstrap test.
+
     Returns
     -------
-    (table, method): tuple[pd.DataFrame, dict]
+    (table, method[, draws]): tuple
         One row per group or per pair (`a - b`), and per `along` coordinate; `method` records the
-        estimator and every setting used.
+        estimator and every setting used; `draws` is a list of `(draws, acceleration)`, one per row.
 
     Raises
     ------
@@ -56,7 +68,8 @@ def compute_estimate(
     est = get(name)
     _check_settings(ci, confidence, n_boot, interval)
     design = question.design
-    key = _check_requirements(est, question, design, ci, interval)
+    check_assume_independent(design, assume_independent)
+    key = _check_requirements(est, question, design, ci, interval, assume_independent)
     replicate = _replicate_variable(question, ci, replicates)
     draws_table = _replicate_table(question, replicate) if replicate else None
 
@@ -75,7 +88,9 @@ def compute_estimate(
         "n_boot": n_boot,
         "seed": seed,
         "interval": interval,
+        "n_eff": design.ordered_unit and not assume_independent,
     }
+    kept: list = []
     coords = list(design.along_coordinates) if design.along else [None]
     rows = []
     if est.family == "group":
@@ -87,7 +102,7 @@ def compute_estimate(
                 if design.along:
                     row[design.along] = c
                 draws = _group_draws(draws_table, question, design, function, g, c) if replicate else None
-                row.update(_estimate_row(est, key, function, (x,), False, design, settings, draws))
+                row.update(_estimate_row(est, key, function, (x,), False, settings, draws, kept))
                 row["n"] = int(x.size)
                 rows.append(row)
     else:
@@ -110,7 +125,7 @@ def compute_estimate(
                 draws = (
                     _pair_draws(draws_table, question, design, function, a, b, c, part) if replicate else None
                 )
-                row.update(_estimate_row(est, key, function, samples, design.paired, design, settings, draws))
+                row.update(_estimate_row(est, key, function, samples, design.paired, settings, draws, kept))
                 row.update(counts)
                 rows.append(row)
     table = pd.DataFrame(rows)
@@ -125,6 +140,10 @@ def compute_estimate(
         "seed": seed if ci == "bootstrap" and not replicate else None,
         "replicates": replicate,
     }
+    if assume_independent:
+        method["assume_independent"] = True
+    if return_draws:
+        return table, method, kept
     return table, method
 
 
@@ -147,18 +166,7 @@ def _check_settings(ci, confidence, n_boot, interval) -> None:
             )
 
 
-def _alternatives(family: str, design: str, binary: bool, scale: str) -> list[str]:
-    return [
-        e.name
-        for e in ESTIMATORS.values()
-        if e.family == family
-        and (family == "group" or design in e.designs)
-        and scale in e.scales
-        and (e.binary is None or e.binary == binary)
-    ]
-
-
-def _check_requirements(est: Estimator, question, design, ci, interval) -> str:
+def _check_requirements(est: Estimator, question, design, ci, interval, assume_independent=False) -> str:
     """Returns the key of the function to use: `"any"`, `"paired"` or `"independent"`."""
     kind = question.kind
     if est.family == "pair":
@@ -167,17 +175,12 @@ def _check_requirements(est: Estimator, question, design, ci, interval) -> str:
                 f"{est.name} compares pairs of groups, but a distribution question has no pairs: ask "
                 f"study.compare(...) instead, or use a per-group estimator (mean, median, proportion)."
             )
-        key = "paired" if design.paired else "independent"
+        key = design_key(design)
         if key not in est.designs:
-            factor = (
-                f"within-{design.unit} factor (paired)"
-                if design.paired
-                else f"between-{design.unit} factor (independent)"
-            )
-            others = _alternatives("pair", key, design.binary, design.scale)
+            others = fitting_estimators("pair", key, design)
             raise ValueError(
-                f"{est.name} is for {' or '.join(est.designs)} comparisons, but {design.by!r} is a {factor}. "
-                f"Estimators for this design: {others}."
+                f"{est.name} is for {' or '.join(est.designs)} comparisons, but {design.by!r} is a "
+                f"{factor_words(design)}. Estimators for this design: {others}."
             )
     else:
         key = "any"
@@ -189,34 +192,30 @@ def _check_requirements(est: Estimator, question, design, ci, interval) -> str:
     if est.binary is not True and design.binary:
         instead = "proportion" if est.family == "group" else "prop_diff or odds_ratio"
         raise ValueError(f"{design.outcome!r} is binary: {est.name} doesn't suit it. Use {instead}.")
-    if design.scale not in est.scales:
-        need = _WORDS.get(tuple(est.scales), " or ".join(est.scales))
-        assumed = (
-            f" (assumed: declare it with study.variables.update({design.outcome!r}, scale=...))"
-            if design.scale_assumed
-            else ""
+    if design.scale not in est.scales_for(key):
+        others = fitting_estimators(est.family, key, design)
+        message = scale_refusal(est.name, est.scales_for(key), design, others, "Estimators")
+        groups = fitting_estimators("group", "any", design) if est.family == "pair" and not others else []
+        if groups:
+            message += f" Per-group estimators that suit them: {groups}."
+        raise ValueError(message)
+    if design.ordered_unit and not assume_independent:
+        override = (
+            "or pass assume_independent=True if the positions are independent (it is recorded in the result)."
         )
-        others = _alternatives(est.family, key, design.binary, design.scale)
-        fits = f"Estimators that suit them: {others}." if others else "No estimator suits them yet."
-        raise ValueError(
-            f"{est.name} needs {need} scale, but the values of {design.outcome!r} are "
-            f"{design.scale}{assumed}. "
-            f"{fits}"
-        )
-    if design.ordered_unit:
         if ci == "bootstrap":
             raise ValueError(
-                f"The observations are positions along {design.unit!r}, which are serially correlated: "
-                "resampling them one by one would understate the uncertainty. Use ci='analytic' with "
-                "mean or "
-                f"mean_diff (they use the effective sample size), or ci=None."
+                f"The observations are positions along {design.unit!r}, which are serially correlated "
+                f"({serial_summary(question)}): resampling them one by one would understate the "
+                "uncertainty. Use ci='analytic' with mean or mean_diff (they use the effective sample "
+                f"size), ci=None, {override}"
             )
         if ci == "analytic" and not est.n_eff_interval:
             raise ValueError(
                 f"{est.name}'s interval assumes independent observations, but positions along "
-                f"{design.unit!r} "
-                f"are serially correlated. Use mean or mean_diff (interval with the effective sample size), "
-                f"or ci=None for the estimate alone."
+                f"{design.unit!r} are serially correlated ({serial_summary(question)}). Use mean or "
+                f"mean_diff (interval with the effective sample size), ci=None for the estimate alone, "
+                f"{override}"
             )
     if ci == "analytic" and not est.has_interval(key):
         raise ValueError(f"{est.name} has no analytic interval: use ci='bootstrap' (seeded), or ci=None.")
@@ -334,15 +333,15 @@ def _estimate_row(
     function: Callable,
     samples: Sequence[np.ndarray],
     paired: bool,
-    design,
     settings: dict,
     draws: np.ndarray | None,
+    kept: list,
 ) -> dict:
     estimate = float(function(*samples))
     row: dict[str, Any] = {"estimate": estimate}
     ci, level = settings["ci"], settings["confidence"]
     n_eff = None
-    if design.ordered_unit and est.n_eff_interval:
+    if settings["n_eff"] and est.n_eff_interval:
         series = samples[0] if len(samples) == 1 else samples[0] - samples[1]
         n_eff = engine.effective_sample_size(series)
     if ci == "analytic":
@@ -354,6 +353,7 @@ def _estimate_row(
         if not np.isfinite(estimate):
             row.update(ci_low=np.nan, ci_high=np.nan)
             row.update(dict.fromkeys(("bias", "se", "bias_se_ratio", "z0"), np.nan))
+            kept.append((np.full(0, np.nan), 0.0))
             return row
         acceleration = 0.0
         if draws is None:
@@ -367,6 +367,7 @@ def _estimate_row(
         low, high = engine.bootstrap_interval(draws, estimate, level, interval, acceleration)
         row.update(ci_low=float(low), ci_high=float(high))
         row.update(engine.bootstrap_bias(draws, estimate))
+        kept.append((np.asarray(draws, dtype=float), acceleration))
     if n_eff is not None:
         row["n_eff"] = n_eff
     return row
