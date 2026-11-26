@@ -38,7 +38,7 @@ Folded into `PLAN.md` on 2026-11-26: each item below names the step that carries
 
 ### P0: needed for the main claims (numbers)
 
-- [ ] **Step 10, questions:** *(PLAN 10)*
+- [x] **Step 10, questions:** *(PLAN 10)*
   - `study.compare(outcome, by=dim, reference=..., subset={"sensors": "eeg"}, reduce={"source": "median"}, higher_is_better=False)`;
   - paired design read from `by` being a dimension;
   - complete cases per pair.

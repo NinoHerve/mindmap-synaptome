@@ -120,15 +120,17 @@ src/synaptome/
 - **Tutorial:** create `07_toy_studies`; switch notebooks 01–06 to toy data where it simplifies them.
 
 ### 10. Questions
-- [ ] `Question` base: `title`, `description`, `outcome`, `subset`, `reduce`, `unit`, `status`,
+- [x] `Question` base: `title`, `description`, `outcome`, `subset`, `reduce`, `unit`, `status`,
       `specified_at`; `to_dict` / `from_dict`; `study.question(spec)`
-- [ ] `resolve.py`: subset → reduce → paired/independent from where `by` lives → analysis table with
+- [x] `resolve.py`: subset → reduce → paired/independent from where `by` lives → analysis table with
       per-pair complete cases; ordered-dimension units
-- [ ] `Design` + guard rails (DESIGN §5.4): pseudo-replication, unknown groups, `along` checks
-- [ ] `fingerprint.py`: `data_key` of the resolved table + definitions; `study.verify(...)` hook
-- [ ] `Compare` (`by`, `reference` / `pairs`, `higher_is_better`), `CompareAlong` (`along`), `Distribution`
-- [ ] Entry points `study.compare`, `study.compare_along`, `study.distribution`
-- [ ] Manuscript case (TODO.md P0): `compare(outcome, by=<dim>, reference=..., subset={"sensors": "eeg"},
+- [x] `Design` + guard rails (DESIGN §5.4): pseudo-replication, unknown groups, `along` checks
+- [x] `Dim.scale` (DESIGN §4.3): default from coordinates, `.syn` round trip; reducers and questions read
+      it (`slope` / `auc` need interval, `first` / `last` / `along` / `unit=<dim>` ordinal or above)
+- [x] `fingerprint.py`: `data_key` of the resolved table + definitions (`study.verify` is in step 11)
+- [x] `Compare` (`by`, `reference` / `pairs`, `higher_is_better`), `CompareAlong` (`along`), `Distribution`
+- [x] Entry points `study.compare`, `study.compare_along`, `study.distribution`
+- [x] Manuscript case (TODO.md P0): `compare(outcome, by=<dim>, reference=..., subset={"sensors": "eeg"},
       reduce={"source": "median"}, higher_is_better=False)` on the method-comparison toy study, with
       per-pair complete cases (a method missing for some subjects)
 - **Tests:** design detection on every toy study (paired vs independent as DESIGN §13 says); analysis
@@ -145,7 +147,8 @@ src/synaptome/
 - [ ] `estimates/run.py`: `q.estimate(name, ci=..., level=..., n_boot=..., seed=..., interval=...,
       replicates=...)` → `EstimateResult` (per group or per pair), registered replicates read through the
       question
-- [ ] `EstimateResult.vs()`; `study.verify(result)`
+- [ ] `EstimateResult.vs()`; `study.verify(result)` (moved from step 10: re-resolves the question
+      without its memo and compares `data_key`)
 - **Tests:** every estimator equals the engine on the question's table; design-incompatible estimators
   raise; replicate draws used when present; `vs()` orientation (sign, CI bounds swapped, CLES 1−x, OR 1/x);
   `verify` true on unchanged data, false after `add(..., overwrite=True)`; result save/load round trip.

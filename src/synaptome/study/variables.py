@@ -69,16 +69,35 @@ class Dim:
         None for an ordinary axis; `"replicate"` for the draw number of upstream bootstrap draws, or
         `"jackknife"` for the left-out unit number of jackknife values. Only a replicate variable (see
         `Variable.replicates_of`) has such a dimension.
+    scale: str | None
+        Scale of the coordinates: `"nominal"` (unordered: method, condition, channel codes), `"ordinal"`,
+        `"interval"` or `"ratio"`. None (default) reads it from the coordinates: `"interval"` when they are
+        numeric, `"nominal"` otherwise. Ordered scales need numeric coordinates (ordered labels are not
+        supported yet). Questions and reducers read it: `slope` / `auc` need interval or ratio; `first` /
+        `last`, `along=` and `unit=<dimension>` need ordinal or above.
     """
 
     name: str
     measurement_unit: str | None = None
     description: str = ""
     kind: str | None = None
+    scale: str | None = None
 
     def __post_init__(self):
         _check_name(self.name, "dimension")
         _check_choice(self.kind, DIM_KINDS, "dimension kind")
+        _check_choice(self.scale, SCALES, "dimension scale")
+
+    def effective_scale(self, coords: Any = None) -> str:
+        """
+        The declared `scale`, or the default read from coordinates: `"interval"` for numbers, `"nominal"`
+        otherwise (and when no coordinates are given).
+        """
+        if self.scale is not None:
+            return self.scale
+        if coords is not None and _numeric_coords(coords):
+            return "interval"
+        return "nominal"
 
     @classmethod
     def coerce(cls, value: Dim | str | Mapping) -> Dim:
@@ -96,6 +115,7 @@ class Dim:
             "measurement_unit": self.measurement_unit,
             "description": self.description,
             "kind": self.kind,
+            "scale": self.scale,
         }
 
 
@@ -345,6 +365,25 @@ class Variable:
         shape = f"[{', '.join(self.dim_names)}]" if self.dims else ""
         unit = f" ({self.measurement_unit})" if self.measurement_unit else ""
         return f"{self.name}{shape}: {self.dtype}{unit} @ {self.level}"
+
+
+ORDERED_SCALES = ("ordinal", "interval", "ratio")
+
+
+def _numeric_coords(coords: Any) -> bool:
+    series = coords if isinstance(coords, pd.Series) else pd.Series(coords)
+    return pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series)
+
+
+def check_dim_coordinates(var: Variable, frame: pd.DataFrame) -> None:
+    """Raises when a dimension declared ordered (ordinal, interval, ratio) has non-numeric coordinates."""
+    for dim in var.dims:
+        if dim.scale in ORDERED_SCALES and dim.name in frame.columns and not _numeric_coords(frame[dim.name]):
+            raise ValueError(
+                f"Dimension {dim.name!r} of {var.name!r} is declared {dim.scale}, but its coordinates aren't "
+                f"numbers. Ordered labels are not supported yet: use numbers (1, 2, 3) as coordinates, or "
+                f"scale='nominal'."
+            )
 
 
 def _legacy_unit_key(data: Mapping) -> dict:

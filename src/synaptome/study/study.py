@@ -14,14 +14,14 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .._utils import is_arraylike
+from .._utils import is_arraylike, match_values
 from .attachments import Attachments
 from .info import StudyInfo
 from .protocol import Protocol
 from .reduce import parse_reduce, reduce_dim, reduce_level
 from .units import UnitHierarchy
 from .values import UID, VALUE, InferenceNotice, ValueStore, notify_inferred
-from .variables import Variable, VariableDictionary
+from .variables import Variable, VariableDictionary, check_dim_coordinates
 
 __all__ = ["Study", "concat"]
 
@@ -243,6 +243,7 @@ class Study:
                 var.check_dims(rest)
 
             values = var.validate(frame[value_col])
+            check_dim_coordinates(var, frame)
             for d in var.dim_names:
                 if frame[d].isna().any():
                     raise ValueError(f"Dimension {d!r} of {name!r} has missing coordinates.")
@@ -345,7 +346,9 @@ class Study:
             raise ValueError(f"Can't move {new.name!r} to level {new.level!r}: it already has values.")
         if old is not None and set(old.dim_names) != set(new.dim_names):
             raise ValueError(f"Can't change the dimensions of {new.name!r}: it already has values.")
-        new.validate(self._values.get(new.name)[VALUE])
+        stored = self._values.get(new.name)
+        new.validate(stored[VALUE])
+        check_dim_coordinates(new, stored)
 
     # ------------------------------------------------------------------
     # Reading data.
@@ -381,8 +384,9 @@ class Study:
 
         reduce: dict, optional
             Reductions applied first, e.g. `{"time": "slope"}`, `{"time": ("at", 12)}` or
-            `{"trial": "mean"}` (see `synaptome.study.reduce`). Dimensions are reduced first, then unit
-            levels from the bottom up. Levels reduced must be the variable's level and, optionally, the
+            `{"trial": "mean"}` (see `synaptome.study.reduce`). Dimensions are reduced first, in the
+            order written (a median of means isn't a mean of medians), then unit levels from the bottom
+            up. Levels reduced must be the variable's level and, optionally, the
             levels above it one by one; each is collapsed into its parent, which must be unique (for a
             crossed level, use `table(level, reduce=...)` to say which parent).
 
@@ -547,12 +551,17 @@ class Study:
     def _reduce_frame(
         self, frame: pd.DataFrame, name: str, var: Variable, spec: dict, path: tuple[str, ...]
     ) -> pd.DataFrame:
-        """Reduces the dimensions named in `spec`, then the levels of `path` (all but the last), bottom-up."""
+        """
+        Reduces the dimensions named in `spec`, in the order written, then the levels of `path` (all but
+        the last), bottom-up.
+        """
         dims = list(var.dim_names)
         keys = self.units.key_columns(var.level)
-        for dim in [d for d in var.dim_names if d in spec]:
-            dims.remove(dim)
-            frame = reduce_dim(frame, name, dim, spec[dim], [*keys, *dims])
+        by_name = {d.name: d for d in var.dims}
+        for dim in [by_name[n] for n in spec if n in by_name]:  # in the order written
+            dims.remove(dim.name)
+            scale = dim.effective_scale(frame[dim.name])
+            frame = reduce_dim(frame, name, dim.name, spec[dim.name], [*keys, *dims], scale=scale)
         for lower, upper in pairwise(path):
             keys = self.units.key_columns(upper)
             frame = reduce_level(frame, name, lower, spec[lower], [*keys, *dims])
@@ -693,7 +702,7 @@ class Study:
                 raise KeyError(f"No variable has a dimension {dim!r}.")
             for name in affected:
                 frame = new._values.get(name)
-                hit = _match_coords(frame[dim], vals)
+                hit = match_values(frame[dim], vals)
                 new._values.replace(name, frame[hit if keep else ~hit])
         return new
 
@@ -732,6 +741,135 @@ class Study:
         return new
 
     # ------------------------------------------------------------------
+    # Questions (thin entry points: the questions layer does the work).
+    # ------------------------------------------------------------------
+
+    def compare(
+        self,
+        outcome: str,
+        by: str,
+        *,
+        reference: Any = None,
+        pairs: Sequence[tuple] | None = None,
+        higher_is_better: bool = True,
+        subset: Mapping[str, Any] | None = None,
+        reduce: Mapping[str, Any] | None = None,
+        unit: str | None = None,
+        title: str | None = None,
+        description: str = "",
+        status: str = "exploratory",
+    ):
+        """
+        Asks a question: is `outcome` different across the levels of `by`? Returns a `Compare` question
+        (no test is run). Paired or independent is read from where `by` lives: a dimension of the outcome
+        is a within-unit factor (paired), a variable at the unit's level a between-unit factor
+        (independent). See `synaptome.questions.Compare` for every argument.
+
+        Examples
+        --------
+        >>> q = study.compare("score", by="group")
+        >>> q = study.compare("error", by="method", reference="proposed", subset={"sensors": "eeg"},
+        ...                   reduce={"source": "median"}, higher_is_better=False)
+        >>> q.design, q.data
+        """
+        from ..questions import Compare
+
+        return Compare(
+            self,
+            outcome,
+            by=by,
+            reference=reference,
+            pairs=pairs,
+            higher_is_better=higher_is_better,
+            subset=subset,
+            reduce=reduce,
+            unit=unit,
+            title=title,
+            description=description,
+            status=status,
+        )
+
+    def compare_along(
+        self,
+        outcome: str,
+        by: str,
+        along: str,
+        *,
+        reference: Any = None,
+        pairs: Sequence[tuple] | None = None,
+        higher_is_better: bool = True,
+        subset: Mapping[str, Any] | None = None,
+        reduce: Mapping[str, Any] | None = None,
+        unit: str | None = None,
+        title: str | None = None,
+        description: str = "",
+        status: str = "exploratory",
+    ):
+        """
+        Asks a question about curves: does `outcome` differ across the levels of `by`, coordinate by
+        coordinate along the ordered dimension `along`? Returns a `CompareAlong` question. See
+        `synaptome.questions.CompareAlong`.
+        """
+        from ..questions import CompareAlong
+
+        return CompareAlong(
+            self,
+            outcome,
+            by=by,
+            along=along,
+            reference=reference,
+            pairs=pairs,
+            higher_is_better=higher_is_better,
+            subset=subset,
+            reduce=reduce,
+            unit=unit,
+            title=title,
+            description=description,
+            status=status,
+        )
+
+    def distribution(
+        self,
+        outcome: str,
+        by: str | None = None,
+        *,
+        subset: Mapping[str, Any] | None = None,
+        reduce: Mapping[str, Any] | None = None,
+        unit: str | None = None,
+        title: str | None = None,
+        description: str = "",
+        status: str = "exploratory",
+    ):
+        """
+        Asks how `outcome` is distributed, overall or per level of `by`. Returns a `Distribution`
+        question. See `synaptome.questions.Distribution`.
+        """
+        from ..questions import Distribution
+
+        return Distribution(
+            self,
+            outcome,
+            by=by,
+            subset=subset,
+            reduce=reduce,
+            unit=unit,
+            title=title,
+            description=description,
+            status=status,
+        )
+
+    def question(self, spec: Mapping[str, Any] | Any):
+        """
+        Rebuilds a recorded question on this study, from `Question.to_dict` output (or another question,
+        e.g. one asked of an earlier version of the study).
+        """
+        from ..questions import Question, question_from_dict
+
+        if isinstance(spec, Question):
+            spec = spec.to_dict()
+        return question_from_dict(spec, self)
+
+    # ------------------------------------------------------------------
     # Saving.
     # ------------------------------------------------------------------
 
@@ -752,20 +890,6 @@ class Study:
         )
         status = f", {self.info.status}" if self.info.status else ""
         return f"Study({self.title!r}{status}; levels: {levels}; variables: {len(self.variables)})"
-
-
-def _match_coords(series: pd.Series, vals: Any) -> np.ndarray:
-    if isinstance(vals, slice):
-        if vals.step is not None:
-            raise ValueError("Coordinate slices can't have a step.")
-        hit = np.ones(len(series), dtype=bool)
-        if vals.start is not None:
-            hit &= (series >= vals.start).to_numpy()
-        if vals.stop is not None:
-            hit &= (series <= vals.stop).to_numpy()
-        return hit
-    wanted = list(vals) if is_arraylike(vals) else [vals]
-    return series.isin(wanted).to_numpy()
 
 
 def _definition_key(var: Variable) -> dict:

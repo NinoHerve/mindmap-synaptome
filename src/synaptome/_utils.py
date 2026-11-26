@@ -98,6 +98,24 @@ def filters_to_dict(frozen: tuple | None) -> dict:
     return {k: list(v) if v is not None else None for k, v in frozen}
 
 
+def match_values(series: pd.Series, vals: Any) -> np.ndarray:
+    """
+    Boolean mask of the entries of `series` matching `vals`: a single value, a list of values, or a
+    `slice(low, high)` (inclusive; either end may be None; no step).
+    """
+    if isinstance(vals, slice):
+        if vals.step is not None:
+            raise ValueError("Coordinate slices can't have a step.")
+        hit = np.ones(len(series), dtype=bool)
+        if vals.start is not None:
+            hit &= (series >= vals.start).to_numpy()
+        if vals.stop is not None:
+            hit &= (series <= vals.stop).to_numpy()
+        return hit
+    wanted = list(vals) if is_arraylike(vals) else [vals]
+    return series.isin(wanted).to_numpy()
+
+
 def _sort_key(v: Any) -> tuple:
     """Total order over mixed scalars (numbers before strings, NaN/None last) so sorting never raises."""
     v = json_safe(v)

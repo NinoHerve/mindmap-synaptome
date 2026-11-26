@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 import synaptome as syn
-from synaptome.study import LEVEL_REDUCERS, REDUCERS
+from synaptome.study import LEVEL_REDUCERS, REDUCERS, Dim
 from synaptome.study.reduce import parse_reduce, reduce_dim, reduce_level
 
 pytestmark = pytest.mark.filterwarnings("ignore::synaptome.InferenceNotice")
@@ -250,3 +250,50 @@ def test_reduce_level_function_directly():
     frame = pd.DataFrame({"subject": ["a", "a", "b"], "trial": [1, 2, 1], "y": [1.0, np.nan, 4.0]})
     out = reduce_level(frame, "y", "trial", ("mean", None), ["subject"])
     assert out["y"].tolist() == [1.0, 4.0]
+
+
+def test_reducers_follow_the_dimension_scale():
+    s = syn.Study()
+    s.units.define("subject")
+    s.variables.define(
+        "x", level="subject", dims=[Dim("channel", scale="nominal"), Dim("visit", scale="ordinal")]
+    )
+    s.add(
+        "x",
+        pd.DataFrame(
+            {"subject": ["a"] * 4, "channel": [1, 2, 1, 2], "visit": [1, 1, 2, 2], "x": [1.0, 2.0, 3.0, 5.0]}
+        ),
+    )
+    with pytest.raises(ValueError, match=r"Can't take the slope along 'channel': its scale is nominal"):
+        s.to_df("x", reduce={"channel": "slope"})
+    with pytest.raises(ValueError, match=r"Can't take the last value along 'channel': it is nominal"):
+        s.to_df("x", reduce={"channel": "last"})
+    with pytest.raises(ValueError, match=r"Can't take the auc along 'visit': its scale is ordinal"):
+        s.to_df("x", reduce={"visit": "auc"})
+    last = s.to_df("x", reduce={"visit": "last", "channel": "mean"})
+    assert last["x"].tolist() == [4.0]
+    assert s.to_df("x", reduce={"channel": ("at", 2), "visit": "first"})["x"].tolist() == [2.0]
+
+
+def test_first_and_last_refuse_unordered_labels():
+    s = syn.Study()
+    s.units.define("subject")
+    s.add("x", pd.DataFrame({"subject": ["a", "a"], "cond": ["u", "v"], "x": [1.0, 2.0]}))
+    with pytest.raises(ValueError, match="'cond': it is nominal"):
+        s.to_df("x", reduce={"cond": "first"})
+
+
+def test_mean_and_sum_of_booleans():
+    s = syn.Study()
+    s.units.define("subject > trial")
+    s.add(
+        "ok",
+        pd.DataFrame(
+            {"subject": ["a", "a", "a", "b"], "trial": [1, 2, 3, 1], "ok": [True, False, True, False]}
+        ),
+    )
+    table = s.table("subject", ["ok"], reduce={"trial": "mean"})
+    np.testing.assert_allclose(table["ok"], [2 / 3, 0.0])
+    assert s.table("subject", ["ok"], reduce={"trial": "sum"})["ok"].tolist() == [2.0, 0.0]
+    with pytest.raises(TypeError, match="Can't reduce level 'trial' with 'median'"):
+        s.table("subject", ["ok"], reduce={"trial": "median"})

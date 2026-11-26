@@ -23,6 +23,7 @@ To check that every notebook runs (as CI does): `pip install -e ".[dev]"`, then 
 | 05 | [Save and share](05_save_and_share.ipynb) | Identity, protocol, attachments; `.syn` files, `peek`, partial loading |
 | 06 | [Array statistics](06_array_statistics.ipynb) | Tests with margins, estimates and intervals, bootstrap, correction, cluster permutation on plain arrays |
 | 07 | [Toy studies](07_toy_studies.ipynb) | Ready-made studies for eight common designs from `synaptome.datasets`, and the effects planted in them |
+| 08 | [Questions](08_questions.ipynb) | Asking what to compare on which data; paired vs independent from where the factor lives; reductions, complete cases per pair |
 
-Coming with later releases: questions, estimates, tests and corrections,
+Coming with later releases: estimates, tests and corrections,
 comparing along a dimension, pre-registration, and plotting.

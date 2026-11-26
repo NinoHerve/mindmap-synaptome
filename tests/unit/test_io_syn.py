@@ -340,3 +340,14 @@ def test_partial_load_brings_the_replicated_variable(benchmark, tmp_path):
     part = syn.load(path, variables=["accuracy_boot", "note"])
     assert part.variables.names == ["accuracy", "accuracy_boot", "note"]
     pd.testing.assert_frame_equal(part.to_df("accuracy_boot"), benchmark.to_df("accuracy_boot"))
+
+
+def test_dimension_scales_round_trip(tmp_path):
+    s = syn.Study()
+    s.units.define("subject")
+    s.variables.define(
+        "amp", level="subject", dims=[syn.study.Dim("channel", scale="nominal"), syn.study.Dim("time")]
+    )
+    s.add("amp", pd.DataFrame({"subject": ["a", "a"], "channel": [1, 2], "time": [0, 0], "amp": [1.0, 2.0]}))
+    loaded = syn.load(s.save(tmp_path / "scales.syn"))
+    assert [d.scale for d in loaded.variables["amp"].dims] == ["nominal", None]

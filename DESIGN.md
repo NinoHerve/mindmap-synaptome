@@ -111,6 +111,12 @@ A `Dim` may have a **kind**: `None` (an ordinary axis), `"replicate"` (bootstrap
 `"jackknife"` (left-out unit number). A replicate variable has the same level and dimensions as the variable
 it replicates, plus one replicate (or jackknife) dimension.
 
+A `Dim` also has a **scale**, in the same vocabulary as variables, describing its coordinates: by default
+`interval` when they are numeric (time, week, SNR) and `nominal` otherwise (method, condition). Declare
+`Dim("channel", scale="nominal")` for numeric codes without order. Questions read it: `along=` and
+`unit=<dimension>` need an ordinal dimension or above, `slope` / `auc` an interval one, `first` / `last` an
+ordinal one. Ordered labels (`scale="ordinal"` on strings) and ordered dates are not supported yet.
+
 Validation is strict once a variable is defined, explicitly or by inference from its first values (shown with
 an `InferenceNotice`). Scale and dtype are later read by questions to check which tests apply.
 
@@ -176,11 +182,16 @@ better (§9).
 ### 5.3 Resolution
 `q.design` and `q.data` are computed on first access (`questions/resolve.py`):
 1. apply `subset`; 2. apply `reduce` (dimensions, then unit levels up to `unit`);
-3. read the design: **paired** when `by` is a dimension of the outcome, **independent** when it is a variable
-   at the unit's level (joined through the hierarchy when exactly one path exists);
+3. read the design from whether `by` varies within the unit: **paired** when it does (a dimension of the
+   outcome, or a variable at a level crossed with the unit, e.g. `condition` at `stimulus` with
+   `unit="subject"`), **independent** when it doesn't (a variable at the unit's level, joined through the
+   hierarchy);
 4. build the analysis table: one row per (unit, group) — and per `along` coordinate — and, for paired
    designs, the complete cases of each pair separately;
 5. compute `q.data_key`: a hash of the resolved table and of the definitions it read.
+
+`q.data` is the long analysis table (unit ids, `by`, `along`, outcome; observed values only);
+`q.pair_data(a, b)` gives the complete cases of one pair (paired: one row per unit, columns `a` and `b`).
 
 `q.design` is a small read-only description: `paired`, groups and pairs, number of units, the unit of
 independence, whether that unit is an ordered axis (serial correlation), the outcome's scale and whether
@@ -188,7 +199,10 @@ it is binary, and the replicate variables found (§7.3).
 
 ### 5.4 Guard rails
 The question refuses what its design makes invalid, with an error naming the problem:
-- levels below the unit of independence left unreduced (pseudo-replication);
+- levels below the unit of independence left unreduced (pseudo-replication), and dimensions not used by
+  the question left with several coordinates: `reduce` is never automatic;
+- a `unit` below the level where `by` varies (trials of one subject share its group), and a `by` stored
+  below the unit (a subject would have several groups);
 - a test or estimator whose requirements the design does not meet (§6, §7);
 - `reference` or `pairs` naming groups that don't exist after `subset`;
 - `along` that isn't an ordered dimension of the outcome.
@@ -435,6 +449,32 @@ study.plot.comparison(r, annotate=("stars", "effect"))
 - *(2026-11-26)* Toy studies (`synaptome.datasets`) are plain-noun functions (`crossover(..., seed=0)`) returning
   a new `Study`. Their planted effects, nulls included, are stored in `study.info.extra["planted"]`, so the
   truth travels with the study through save/load and tests read it instead of hard-coding it.
+- *(2026-11-26)* Dimensions have a `scale` (nominal / ordinal / interval / ratio), not an `ordered` flag: one
+  vocabulary for values and axes. Default from the coordinates: numeric → interval, others → nominal.
+  Ordinal labels and ordered dates are refused for now. `slope` / `auc` need interval, `first` / `last`,
+  `along` and `unit=<dim>` need ordinal or above.
+- *(2026-11-26)* Paired vs independent is read from whether `by` varies within the unit, which generalizes
+  "`by` is a dimension" to crossed designs. A `unit` below the level where `by` varies, a `by` below the
+  unit, and unreduced levels or dimensions all raise; `reduce` is never guessed.
+- *(2026-11-26)* An outcome without a declared scale is taken as interval when numeric (nominal otherwise);
+  `q.design` shows it as "interval (assumed)" so a Likert item stored as integers is easy to spot.
+- *(2026-11-26)* The package keeps "dimension" and "scale"; statistical words (between- / within-unit
+  factor, levels of a factor) appear in `q.design`, error messages and tutorials. Fixed vs random factors
+  are left for mixed models (§15).
+- *(2026-11-26)* `study.verify` is built with results (step 11): with no results yet, there is nothing to
+  verify.
+- *(2026-11-26)* Reductions of several dimensions run in the order written in `reduce` (questions, `to_df`
+  and `table` alike): a median of means isn't a mean of medians, so the order is the user's to state.
+- *(2026-11-26)* `mean` and `sum` accept booleans (proportion and number of True values), so a binary outcome
+  can be reduced per subject. The design's scale is that of the analysed values: counts and proportions of
+  booleans are ratio, slopes interval.
+- *(2026-11-26)* A curve comparison (`along`) keeps, in each pair, only the units observed at every
+  coordinate, paired or not, since the cluster test needs whole curves; `n_per_pair` reports that number.
+- *(2026-11-26)* Questions check names when created (outcome, `by`, `along`, reducers) and resolve the rest
+  on first access to `design` / `data`, so a question can be written before its data exist (step 13). The
+  result is memoized on the question; `study.question(q)` asks it again on the current data.
+- *(2026-11-26)* `study.compare` / `compare_along` / `distribution` / `question` are thin entry points that
+  import `questions` inside the method: the one upward reference from `study/`, like `save` to `io/`.
 
 ## 15. Deferred (optional)
 - `Associate` questions: correlation and OLS (dummy coding, standardized betas);

@@ -5,7 +5,8 @@ A reduction spec maps a dimension or a unit level to a reducer: `{"time": "slope
 takes the coordinate to keep: `{"time": ("at", 12)}`. Used by `Study.to_df` / `Study.table` and, later, by
 questions.
 
-Every reducer skips missing values. Ordered reducers (`slope`, `auc`, `first`, `last`, `at`) need
+Every reducer skips missing values. On booleans, `mean` gives the proportion of True values and `sum`
+their number. Ordered reducers (`slope`, `auc`, `first`, `last`, `at`) need
 coordinates, so they apply to dimensions only; unit levels take `mean`, `median`, `sum` or `count`.
 """
 
@@ -57,6 +58,8 @@ def parse_reduce(spec: Mapping[str, Any] | None) -> dict[str, tuple[str, Any]]:
 
 
 def _check_values(values: pd.Series, how: str, what: str) -> None:
+    if how in ("mean", "sum") and pd.api.types.is_bool_dtype(values):
+        return  # the proportion / the number of True values
     if how in _NUMERIC and not _is_numeric(values):
         raise TypeError(
             f"Can't reduce {what} with {how!r}: values aren't numeric. Use 'count', 'first', 'last' or 'at'."
@@ -68,7 +71,12 @@ def _is_numeric(values: pd.Series) -> bool:
 
 
 def reduce_dim(
-    frame: pd.DataFrame, value: str, dim: str, how: tuple[str, Any], keys: Sequence[str]
+    frame: pd.DataFrame,
+    value: str,
+    dim: str,
+    how: tuple[str, Any],
+    keys: Sequence[str],
+    scale: str | None = None,
 ) -> pd.DataFrame:
     """
     Collapses dimension `dim` of a long table: one row per combination of the other `keys`.
@@ -90,6 +98,10 @@ def reduce_dim(
     keys: sequence of str
         Columns that identify a row once `dim` is gone (unit ids and the remaining dimensions).
 
+    scale: str, optional
+        Scale of the dimension's coordinates (`Dim.effective_scale`). `slope` and `auc` need `"interval"`
+        or `"ratio"`; `first` and `last` need an ordered scale. None skips these checks.
+
     Returns
     -------
     pd.DataFrame
@@ -99,6 +111,16 @@ def reduce_dim(
     _check_values(frame[value], name, f"dimension {dim!r}")
     if name in ("slope", "auc") and not _is_numeric(frame[dim]):
         raise TypeError(f"Can't take the {name} along {dim!r}: its coordinates aren't numeric.")
+    if name in ("slope", "auc") and scale in ("nominal", "ordinal"):
+        raise ValueError(
+            f"Can't take the {name} along {dim!r}: its scale is {scale}, so the distances between its "
+            f"coordinates mean nothing. The {name} needs an interval or ratio dimension."
+        )
+    if name in ("first", "last") and scale == "nominal":
+        raise ValueError(
+            f"Can't take the {name} value along {dim!r}: it is nominal (its coordinates have no order). "
+            f"Use ('at', coordinate) to pick one coordinate."
+        )
     keys = list(keys)
     if name == "at":
         hit = frame[frame[dim] == coord]

@@ -6,8 +6,9 @@
 > open `.syn` file (Parquet + JSON) and handed to a collaborator. A separate, array-level statistics engine
 > (`engine/`) provides the tests, estimators, confidence intervals, bootstrap, corrections and cluster
 > permutation that analyses will use. `datasets/` builds toy studies with planted effects, one per study
-> design. Questions, estimates, tests, results and plots are designed (`DESIGN.md`) and have placeholder
-> packages, but are not built yet.
+> design. `questions/` turns "compare X by Y" into a resolved design (paired or independent, groups, pairs,
+> n) and an analysis table. Estimates, tests, results and plots are designed (`DESIGN.md`) and have
+> placeholder packages, but are not built yet.
 
 ## 1. Big picture
 
@@ -21,8 +22,11 @@ flowchart LR
     meta[StudyInfo · Protocol · Attachments]
     syn[(.syn folder / zip<br/>io/syn.py)]
     engine[engine/<br/>plain arrays]
+    question[Question · Design<br/>questions/]
 
     user -->|add, add_units, to_df, select| study
+    user -->|compare, compare_along, distribution| question
+    question -->|to_df, units, reducers| study
     study --> units
     study --> vars
     study --> store
@@ -52,7 +56,8 @@ calls it yet.
 | Atomic writes | `src/synaptome/io/_atomic.py` | `atomic_replace`: write elsewhere, then swap in | — |
 | Engine | `src/synaptome/engine/` | Hypothesis tests, estimators and effect sizes, analytic and bootstrap intervals, p-value correction, effective sample size, cluster permutation | NumPy/SciPy only |
 | Toy studies | `src/synaptome/datasets/toy.py` | Eight seeded generators (`case_control`, `crossover`, `longitudinal`, `simulation_benchmark`, `timepoint_pairing`, `repeated_trials`, `crossed`, `method_comparison`), each returning a fully defined `Study`; planted effects (real and null) in `study.info.extra["planted"]` | `study` (public API only) |
-| Helpers | `src/synaptome/_utils.py` | JSON-safe conversion, filter freezing/serialization | — |
+| Questions | `src/synaptome/questions/` | `Question` base (`base.py`: roles, validation, `to_dict`/`from_dict`, memoized `design` / `data` / `data_key`, `pair_data`); kinds `Compare`, `CompareAlong`, `Distribution`; `resolve.py` (subset → reduce → paired/independent → analysis table, guard rails); `design.py` (`Design`); `fingerprint.py` (`data_key`) | `study` (public API: `to_df`, `units`, reducers) |
+| Helpers | `src/synaptome/_utils.py` | JSON-safe conversion, filter freezing/serialization, `match_values` (subset/select matching) | — |
 
 ### Engine files
 
@@ -68,8 +73,8 @@ calls it yet.
 
 Each estimator follows one signature per family: one sample `f(x)`, paired `f(x, y, paired=True)` (or
 `f(x, y)` for paired-only estimators), independent `f(a, b)`. Positive always means the first sample is
-larger. Placeholder packages for the later layers (`questions/`, `estimates/`, `hypotheses/`, `results/`,
-`plot/`) hold only a docstring naming the step that builds them.
+larger. Placeholder packages for the later layers (`estimates/`, `hypotheses/`, `results/`, `plot/`) hold
+only a docstring naming the step that builds them.
 
 ## 3. Main flow: adding values, then saving
 
@@ -97,6 +102,27 @@ larger. Placeholder packages for the later layers (`questions/`, `estimates/`, `
    - `manifest.json`
 8. **`syn.load(path)`** reverses this. It rebuilds levels, units and definitions, then replays the values
    through `study.add(..., create_units=False)`, so hand-edited files are validated again.
+
+### Asking a question
+
+1. **`study.compare("error", by="method", subset=..., reduce=...)`** (`study/study.py`) imports
+   `questions/` and builds a `Compare`. Creation checks names only (outcome, `by`, reducers), so a question
+   can exist before its data.
+2. **First access to `q.design` / `q.data`** calls `questions/resolve.resolve`:
+   1. `to_df(outcome)` gives the raw long table; `subset` filters coordinates, unit ids, or units by a
+      scalar variable (`match_values`);
+   2. the unit is fixed (given, or the level the reductions lead to), and every level between the outcome
+      and the unit must be reduced (pseudo-replication guard);
+   3. `by` is classified: a dimension → within-unit factor (paired); a variable at the unit's level →
+      between-unit factor (independent); a variable at a level crossed with the unit → within-unit
+      (paired); anything else raises;
+   4. unused dimensions must be reduced or left with one coordinate; reductions run in the order written
+      (`reduce_dim`, `reduce_level` from `study/reduce.py`);
+   5. the analysis table (unit ids, `by`, `along`, outcome) and the `Design` (groups, pairs, n per pair on
+      complete cases, scale) are built.
+3. The result is memoized on the question. **`q.data_key`** (`questions/fingerprint.py`) hashes the sorted
+   table and the meaning-bearing fields of the definitions read.
+4. **`q.to_dict()`** records the roles (no values); `study.question(spec)` rebuilds it on any study.
 
 ## 4. Data model
 
@@ -146,6 +172,14 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
 - **Add or change a toy study** → `datasets/toy.py` (export it in `datasets/__init__.py`). It must define
   every variable explicitly, list its planted effects (with at least one null) in the docstring and in
   `_planted(...)` entries, and get a recovery test in `tests/unit/test_datasets_toy.py`.
+- **Add a question kind** → a `Question` subclass in `questions/` with its `kind`, `_role_names` and
+  `_check_roles`; resolution goes through `questions/resolve.py`; add an entry point in `study/study.py`.
+- **Change how paired / independent is decided, or a guard rail** → `_classify_by` and the checks in
+  `resolve()` (`questions/resolve.py`); error wording uses between-/within-unit factor vocabulary.
+- **Change what `data_key` depends on** → `_FIELDS` / `_DIM_FIELDS` in `questions/fingerprint.py` (bump
+  `VERSION` if old keys must stop matching).
+- **Change a dimension's ordering rules** → `Dim.effective_scale` and `check_dim_coordinates`
+  (`study/variables.py`), the scale checks in `reduce_dim` (`study/reduce.py`).
 - **Change a public API used in a tutorial** → update the notebook in `tutorials/` in the same change.
   Notebooks are committed without outputs; `tutorials/README.md` lists them in order.
 
@@ -176,6 +210,11 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
 - **Upstream resampling is a replicate variable, not a unit level.** Draws aren't independent units;
   `replicates_of` links them to the variable they resample.
 - **synaptome never processes data.** Values arrive already derived; provenance is documented, not run.
+- **Questions read the design off the data model.** Nobody passes `paired=True`: where `by` lives (a
+  dimension, a variable at the unit's level, a variable at a crossed level) decides. Reductions are never
+  guessed, and each pair of a comparison keeps its own complete cases.
+- **Questions use only the study's public API.** `resolve.py` builds on `to_df`, `units` and the reducers;
+  the `study.compare`-style entry points import `questions/` lazily, the only upward reference.
 - **Toy studies carry their own truth.** Planted effects live in `study.info.extra["planted"]`, shaped like
   the question that recovers them (`outcome`, `by`, `contrast`, `value`, optional `subset` / `reduce` /
   `unit` / `along`), so they survive save/load and tests read them instead of hard-coding numbers.
@@ -198,6 +237,12 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
 - **Reduction**: collapsing a dimension or a unit level to one value with a named reducer (`reduce=`).
 - **Inferred definition**: a definition guessed from the first values and flagged with `InferenceNotice`.
 - **`.syn`**: the storage layout, as a folder or an uncompressed zip.
+- **Question**: what is compared on which data (`outcome`, `by`, `subset`, `reduce`, `unit`, ...); no numbers,
+  no test. **Design**: what a question resolves to (paired or independent, groups, pairs, n).
+- **Between- / within-unit factor**: a factor constant within each unit (a variable at the unit's level) or
+  varying within it (a dimension, or a variable at a crossed level); gives independent / paired comparisons.
+- **`data_key`**: the fingerprint of the data a question read.
+- **Dimension scale**: `Dim.scale`; numeric coordinates are interval by default, others nominal.
 - **Toy study / planted effect**: a generated study from `synaptome.datasets`, and a true difference (or a
   null, 0) built into it on purpose, recorded in `study.info.extra["planted"]`.
 
@@ -213,9 +258,10 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
 ## 9. Further reading
 
 - `DESIGN.md`: the agreed model and API, including the planned analyses, results and plots.
-- `PLAN.md`: the build order. Steps 0–9 (everything described above) and 6b (tutorials) are done.
+- `PLAN.md`: the build order. Steps 0–10 (everything described above) and 6b (tutorials) are done.
 - `tutorials/`: notebook 00 covers installation; 01–05 walk through the study, units, variables (including replicate variables),
-  values, views (including `reduce=`) and storage; 06 covers the engine on plain arrays; 07 the toy studies.
+  values, views (including `reduce=`) and storage; 06 covers the engine on plain arrays; 07 the toy studies;
+  08 questions.
 
 ---
 <!-- architecture-skill metadata — keep at bottom; used by /architecture updates -->
@@ -225,5 +271,5 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
 - sections: [big-picture, components, main-flow, data-model, where-to-change, decisions, glossary, testing, further-reading]
 - last_commit: d0bdf4845a59008cad8a2159f01a8c73ce90d4bc
 - last_updated: 2026-11-26
-- project_notes: Questions, estimates, tests, results and plots exist only in DESIGN.md and as placeholder packages; describe them here once they are in code.
+- project_notes: Estimates, tests, results and plots exist only in DESIGN.md and as placeholder packages; describe them here once they are in code.
 </details>

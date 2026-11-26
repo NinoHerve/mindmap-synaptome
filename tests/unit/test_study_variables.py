@@ -384,3 +384,43 @@ def test_replicate_round_trip_through_json(benchmark):
     assert [Variable.from_dict(d) for d in data] == [benchmark.variables[n] for n in benchmark.variables]
     old = {k: v for k, v in data[0].items() if k != "replicates_of"}  # written before `replicates_of`
     assert Variable.from_dict(old) == benchmark.variables["accuracy"]
+
+
+# -- Dimension scales -------------------------------------------------------------------------
+
+
+def test_dim_scale_default_and_declared():
+    assert Dim("time").scale is None
+    assert Dim("time").effective_scale(pd.Series([0, 1])) == "interval"
+    assert Dim("cond").effective_scale(pd.Series(["u", "v"])) == "nominal"
+    assert Dim("flag").effective_scale(pd.Series([True, False])) == "nominal"
+    assert Dim("time").effective_scale() == "nominal"
+    assert Dim("channel", scale="nominal").effective_scale(pd.Series([1, 2])) == "nominal"
+    assert Dim.coerce({"name": "visit", "scale": "ordinal"}).scale == "ordinal"
+    with pytest.raises(ValueError, match="Unknown dimension scale 'ordered'"):
+        Dim("visit", scale="ordered")
+
+
+def test_ordered_dimension_needs_numeric_coordinates(study):
+    study.variables.define("x", level="subject", dims=[Dim("visit", scale="ordinal")])
+    frame = pd.DataFrame({"subject": ["a", "a"], "visit": ["baseline", "w4"], "x": [1.0, 2.0]})
+    with pytest.raises(ValueError, match=r"Dimension 'visit' of 'x' is declared ordinal.*not supported yet"):
+        study.add("x", frame)
+    study.add("x", frame.assign(visit=[1, 2]))
+    assert study.n_values("x") == 2
+
+
+def test_scale_change_checked_against_stored_coordinates(study):
+    study.variables.define("y", level="subject", dims=["cond"])
+    study.add("y", pd.DataFrame({"subject": ["a", "a"], "cond": ["u", "v"], "y": [1.0, 2.0]}))
+    with pytest.raises(ValueError, match=r"'cond' of 'y' is declared interval"):
+        study.variables.update("y", dims=[Dim("cond", scale="interval")])
+    study.variables.update("y", dims=[Dim("cond", scale="nominal", description="Condition")])
+    assert study.variables["y"].dims[0].description == "Condition"
+
+
+def test_dim_scale_round_trip_through_json():
+    v = Variable("erp", level="trial", dims=[Dim("time", scale="interval"), Dim("channel", scale="nominal")])
+    assert Variable.from_dict(json.loads(json.dumps(v.to_dict()))) == v
+    old = {"name": "erp", "level": "trial", "dims": [{"name": "time", "unit": "ms"}]}
+    assert Variable.from_dict(old).dims[0].scale is None  # files written before dimension scales
