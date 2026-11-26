@@ -9,6 +9,7 @@ X = RNG.normal(1.0, 1.0, 12)
 Y = RNG.normal(0.0, 1.0, 12)
 BX = (RNG.random(30) < 0.6).astype(float)
 BY = (RNG.random(30) < 0.4).astype(float)
+Z = RNG.normal(0.5, 1.0, 12)
 
 ENGINE = {
     ("mean", "any"): lambda: np.mean(X),
@@ -27,6 +28,10 @@ ENGINE = {
     ("rank_biserial", "paired"): lambda: engine.rank_biserial(X, Y, paired=True),
     ("rank_biserial", "independent"): lambda: engine.rank_biserial(X, Y),
     ("cles", "independent"): lambda: engine.cles(X, Y),
+    ("eta_squared", "independent"): lambda: engine.eta_squared([X, Y, Z]),
+    ("epsilon_squared", "independent"): lambda: engine.epsilon_squared([X, Y, Z]),
+    ("partial_eta_squared", "paired"): lambda: engine.partial_eta_squared_rm(np.column_stack([X, Y, Z])),
+    ("kendalls_w", "paired"): lambda: engine.kendalls_w(np.column_stack([X, Y, Z])),
 }
 
 
@@ -38,6 +43,9 @@ def test_every_function_is_covered():
 def test_point_estimate_equals_the_engine(name, design):
     est = get(name)
     binary = est.binary is True
+    if est.family == "omnibus":
+        assert est.functions[design](X, Y, Z) == pytest.approx(ENGINE[(name, design)]())
+        return
     args = (
         (BX,)
         if est.family == "group" and binary
@@ -65,6 +73,10 @@ def test_analytic_intervals_are_the_engine_ones():
         "hedges_gz",
         "rank_biserial",
         "cles",
+        "eta_squared",
+        "epsilon_squared",
+        "partial_eta_squared",
+        "kendalls_w",
     }
 
 
@@ -88,7 +100,19 @@ def test_families_flips_and_requirements():
         "odds_ratio",
         "rank_biserial",
         "cles",
+        "eta_squared",
+        "epsilon_squared",
+        "partial_eta_squared",
+        "kendalls_w",
     }
+    omnibus = {e.name: e for e in ESTIMATORS.values() if e.family == "omnibus"}
+    assert set(omnibus) == {"eta_squared", "epsilon_squared", "partial_eta_squared", "kendalls_w"}
+    assert omnibus["kendalls_w"].min_groups == 3 and omnibus["eta_squared"].min_groups == 2
+    assert omnibus["kendalls_w"].designs == ("paired",) and omnibus["epsilon_squared"].designs == (
+        "independent",
+    )
+    assert "ordinal" in omnibus["kendalls_w"].scales_for("paired")
+    assert "ordinal" not in omnibus["eta_squared"].scales_for("independent")
 
 
 def test_unknown_names_and_invalid_entries():

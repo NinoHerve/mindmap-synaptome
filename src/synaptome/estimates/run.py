@@ -27,7 +27,7 @@ from .requirements import (
 if TYPE_CHECKING:
     from ..questions import Question
 
-__all__ = ["CI_METHODS", "compute_estimate"]
+__all__ = ["CI_METHODS", "compute_estimate", "group_samples"]
 
 CI_METHODS = ("analytic", "bootstrap", None)
 
@@ -70,7 +70,9 @@ def compute_estimate(
     design = question.design
     check_assume_independent(design, assume_independent)
     key = _check_requirements(est, question, design, ci, interval, assume_independent)
-    replicate = _replicate_variable(question, ci, replicates)
+    if est.family == "omnibus" and replicates not in (None, False):
+        raise ValueError(f"Upstream replicates aren't supported for omnibus estimators ({name}) yet.")
+    replicate = None if est.family == "omnibus" else _replicate_variable(question, ci, replicates)
     draws_table = _replicate_table(question, replicate) if replicate else None
 
     data = question.data
@@ -105,6 +107,13 @@ def compute_estimate(
                 row.update(_estimate_row(est, key, function, (x,), False, settings, draws, kept))
                 row["n"] = int(x.size)
                 rows.append(row)
+    elif est.family == "omnibus":
+        for c in coords:
+            samples, n = group_samples(question, c)
+            row = {design.along: c} if design.along else {}
+            row.update(_estimate_row(est, key, function, samples, design.paired, settings, None, kept))
+            row["n"], row["k"] = n, len(samples)
+            rows.append(row)
     else:
         for a, b in design.pairs:
             pair = question.pair_data(a, b)
@@ -169,15 +178,21 @@ def _check_settings(ci, confidence, n_boot, interval) -> None:
 def _check_requirements(est: Estimator, question, design, ci, interval, assume_independent=False) -> str:
     """Returns the key of the function to use: `"any"`, `"paired"` or `"independent"`."""
     kind = question.kind
-    if est.family == "pair":
+    if est.family in ("pair", "omnibus"):
         if kind == "distribution":
+            what = "pairs of groups" if est.family == "pair" else "groups"
             raise ValueError(
-                f"{est.name} compares pairs of groups, but a distribution question has no pairs: ask "
+                f"{est.name} compares {what}, but a distribution question has no factor to compare: ask "
                 f"study.compare(...) instead, or use a per-group estimator (mean, median, proportion)."
             )
         key = design_key(design)
+        if est.family == "omnibus" and len(design.groups) < est.min_groups:
+            raise ValueError(
+                f"{est.name} needs at least {est.min_groups} groups, but {design.by!r} has "
+                f"{len(design.groups)}: use a pair estimator."
+            )
         if key not in est.designs:
-            others = fitting_estimators("pair", key, design)
+            others = fitting_estimators(est.family, key, design)
             raise ValueError(
                 f"{est.name} is for {' or '.join(est.designs)} comparisons, but {design.by!r} is a "
                 f"{factor_words(design)}. Estimators for this design: {others}."
@@ -190,7 +205,9 @@ def _check_requirements(est: Estimator, question, design, ci, interval, assume_i
             + (" (reducing it turned it into proportions or counts)." if design.scale == "ratio" else ".")
         )
     if est.binary is not True and design.binary:
-        instead = "proportion" if est.family == "group" else "prop_diff or odds_ratio"
+        instead = {"group": "proportion", "pair": "prop_diff or odds_ratio"}.get(
+            est.family, "a pair estimator"
+        )
         raise ValueError(f"{design.outcome!r} is binary: {est.name} doesn't suit it. Use {instead}.")
     if design.scale not in est.scales_for(key):
         others = fitting_estimators(est.family, key, design)
@@ -250,6 +267,28 @@ def _replicate_variable(question, ci, replicates) -> str | None:
 # ---------------------------------------------------------------------------
 # Values and draws.
 # ---------------------------------------------------------------------------
+
+
+def group_samples(question, coord=None) -> tuple[list[np.ndarray], int]:
+    """
+    One sample per group of the question's factor (at one `along` coordinate), for omnibus statistics.
+    Paired: the units observed in every group, as matched arrays; independent: each group's values.
+
+    Returns
+    -------
+    (samples, n): the samples in group order, and the units used (paired) or values in all (independent).
+    """
+    design = question.design
+    data = _select(question.data, design, None, coord)
+    by, outcome = design.by, design.outcome
+    if design.paired:
+        keys = _unit_keys(question)
+        wide = data.pivot_table(index=keys, columns=by, values=outcome, aggfunc="first", observed=True)
+        wide = wide.reindex(columns=list(design.groups)).astype(float).dropna()
+        return [wide[g].to_numpy(dtype=float) for g in design.groups], len(wide)
+    samples = [_values(data[data[by] == g], outcome) for g in design.groups]
+    samples = [x[np.isfinite(x)] for x in samples]
+    return samples, int(sum(x.size for x in samples))
 
 
 def _values(frame: pd.DataFrame, column: Any) -> np.ndarray:

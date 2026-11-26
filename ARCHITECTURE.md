@@ -26,7 +26,7 @@ flowchart LR
     question[Question · Design<br/>questions/]
     estimate[estimates/ registry + runner]
     test[hypotheses/ registry + runner]
-    result[EstimateResult · PairwiseResult<br/>results/]
+    result[Estimate · Pairwise · Omnibus ·<br/>Cluster · Normality · Describe<br/>results/]
     synr[(.synr file)]
 
     user -->|add, add_units, to_df, select| study
@@ -72,9 +72,9 @@ calls it; `estimates/` and `hypotheses/` call it on a question's data.
 | Engine | `src/synaptome/engine/` | Hypothesis tests, estimators and effect sizes, analytic and bootstrap intervals, p-value correction, effective sample size, cluster permutation | NumPy/SciPy only |
 | Toy studies | `src/synaptome/datasets/toy.py` | Eight seeded generators (`case_control`, `crossover`, `longitudinal`, `simulation_benchmark`, `timepoint_pairing`, `repeated_trials`, `crossed`, `method_comparison`), each returning a fully defined `Study`; planted effects (real and null) in `study.info.extra["planted"]` | `study` (public API only) |
 | Questions | `src/synaptome/questions/` | `Question` base (`base.py`: roles, validation, `to_dict`/`from_dict`, memoized `design` / `data` / `data_key`, `pair_data`); kinds `Compare`, `CompareAlong`, `Distribution`; `resolve.py` (subset → reduce → paired/independent → analysis table, guard rails); `design.py` (`Design`); `fingerprint.py` (`data_key`) | `study` (public API: `to_df`, `units`, reducers) |
-| Estimates | `src/synaptome/estimates/` | `registry.py`: one `Estimator` per estimator (family, designs, scales per design, binary, engine function, analytic interval, bounded, `flip`); `requirements.py`: checks shared with tests (scale wording, fitting estimators, serial-correlation summary, `assume_independent`); `run.py`: `compute_estimate` checks the estimator against `q.design` (guard rails naming alternatives) and computes rows with analytic / bootstrap / upstream-replicate intervals (optionally returning the draws) | `engine`, `questions` |
-| Tests | `src/synaptome/hypotheses/` | `registry.py`: one `Test` per two-group test (designs, scales, binary, engine call, params, default effect sizes, ordered-unit rule, `offset`); `run.py`: `compute_test` checks the test against `q.design`, runs it per pair on `q.pair_data`, adds effect sizes through `compute_estimate`, corrects across pairs | `engine`, `estimates`, `questions` |
-| Results | `src/synaptome/results/` | `base.py`: `Result` (question spec, method, table, extra tables, `data_key`, times, versions), `to_frame` / `to_markdown`, `.synr` save, `load_result`; `estimate.py`: `EstimateResult` with `vs()`, `run_estimate`; `pairwise.py`: `PairwiseResult` (`correct`, `vs`, `differences`, `draws`), `run_test`; `correct.py`: `syn.correct` (one family across results); `format.py`: APA p values, estimate cells, Markdown tables and notes | `estimates`, `hypotheses`, `io/_atomic` |
+| Estimates | `src/synaptome/estimates/` | `registry.py`: one `Estimator` per estimator (family `group` / `pair` / `omnibus`, designs, scales per design, `min_groups`, binary, engine function, analytic interval, bounded, `flip`); `requirements.py`: checks shared with tests (scale wording, fitting estimators, serial-correlation summary, `assume_independent`); `run.py`: `compute_estimate` checks the estimator against `q.design` (guard rails naming alternatives) and computes rows with analytic / bootstrap / upstream-replicate intervals (optionally returning the draws); `group_samples` builds one sample per group for omnibus statistics | `engine`, `questions` |
+| Tests | `src/synaptome/hypotheses/` | `registry.py`: one `Test` per test (answers, designs, scales, binary, engine call, params, default effect sizes, ordered-unit rule, `offset`, `result` kind, `min_groups`, default correction); `run.py`: `compute_test` checks the test against `q.design` and dispatches on its result kind: per pair on `q.pair_data` (pairwise), once on all groups (omnibus), per pair on curves (cluster), per group or per pair of differences (normality); effect sizes through `compute_estimate`; `correction_columns`, `cluster_correction` | `engine`, `estimates`, `questions` |
+| Results | `src/synaptome/results/` | `base.py`: `Result` (question spec, method, table, extra tables, `data_key`, times, versions), `to_frame` / `to_markdown`, `.synr` save, `load_result`; `estimate.py`: `EstimateResult` with `vs()`, `run_estimate`; `tested.py`: `TestResult`, `RowsResult` (`correct` of one p per row); `pairwise.py`: `PairwiseResult` (`vs`, `differences`, `draws`); `omnibus.py`, `normality.py`; `cluster.py`: `ClusterResult` (`correct(family=)`, `verdict`, `curve`, `null`, `vs`); `describe.py`: `DescribeResult`, `run_describe`; `run.py`: `run_test` (result type from the registry); `correct.py`: `syn.correct` (one family across results); `format.py`: APA p values, estimate cells, Markdown tables and notes for every type | `estimates`, `hypotheses`, `io/_atomic` |
 | Helpers | `src/synaptome/_utils.py` | JSON-safe conversion, filter freezing/serialization, `match_values` (subset/select matching) | — |
 
 ### Engine files
@@ -159,8 +159,9 @@ larger. Placeholder packages for the later layers (`hypotheses/`, `plot/`, and t
 
 ### Running a test
 
-1. **`q.test("wilcoxon", alternative="less")`** (`questions/base.py`) imports `results/pairwise.py` and calls
-   `run_test`.
+1. **`q.test("wilcoxon", alternative="less")`** (`questions/base.py`) imports `results/run.py` and calls
+   `run_test`, which picks the result type from the registry's `result` (pairwise, omnibus, cluster,
+   normality).
 2. **`hypotheses/run.compute_test`** looks the test up (`hypotheses/registry.py`) and checks it against
    `q.design`: kind (`compare`), paired / independent, binary, scale, the ordered-unit rule (refused with the
    measured effective sample size unless `assume_independent=True`; `ttest_ess` only there), `offset`.
@@ -168,7 +169,11 @@ larger. Placeholder packages for the later layers (`hypotheses/`, `plot/`, and t
    `compute_estimate(..., return_draws=True)` and reads the p value with `engine.bootstrap_pvalue`. Effect
    sizes are `compute_estimate` tables joined on the pair, so they equal `q.estimate`. The p values are
    corrected across the pairs (`engine.correct_pvalues`).
-4. `run_test` wraps it in a `PairwiseResult` (the draws as an extra table, saved in `.synr`).
+   Omnibus tests read `group_samples` (one matched sample per group); cluster tests pivot each pair to units ×
+   coordinates in `along` order and call `engine.cluster_permutation` (corrected by `cluster_correction`,
+   family `"cluster"` or `"pair"`); normality tests read per group, or each pair's differences when paired.
+4. `run_test` wraps it in its result (extra tables such as `draws`, `pairs`, `curve`, `null` saved in `.synr`).
+   `q.describe()` goes through `results/describe.run_describe` instead.
    `result.correct(...)` and `syn.correct([...])` (one family across results) return new results;
    `to_markdown()` / `to_frame(pretty=True)` format it through `results/format.py`.
 
@@ -232,9 +237,15 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
   analytic interval if any, scales, `bounded`, `flip`); the runner and `vs()` pick it up.
 - **Change an estimator guard rail** → `_check_requirements` in `estimates/run.py`; wording shared with
   tests (scales, serial correlation, `assume_independent`) in `estimates/requirements.py`.
-- **Add a two-group test** → an engine function (`engine/hypothesis.py`) and a `Test` entry in
-  `hypotheses/registry.py` (designs, scales, binary, params, default effect sizes); `compute_test` and
-  `PairwiseResult` pick it up. Give it a statistic symbol and a name in `results/format.py`.
+- **Add a test** → an engine function (`engine/hypothesis.py`) and a `Test` entry in
+  `hypotheses/registry.py` (answers, designs, scales, binary, params, default effect sizes, `result`);
+  `compute_test` and the result type pick it up. A new kind of result needs a `_<kind>_rows` builder in
+  `hypotheses/run.py`, a class in `results/` registered in `results/run._RESULTS`, and its `pretty_*` /
+  notes in `results/format.py`. Give the test a statistic symbol and a name in `results/format.py`.
+- **Change summary statistics** → `results/describe.py` (columns per scale in `_INTERVAL` / `_ORDINAL` /
+  `_BINARY`).
+- **Change the cluster correction families** → `cluster_correction` in `hypotheses/run.py` (used by the runner
+  and `ClusterResult.correct`).
 - **Change a test guard rail** → `_check_requirements` / `_check_offset` / `_effect_sizes` in
   `hypotheses/run.py`.
 - **Change how p values are corrected or pooled** → `engine/correction.py` (methods),
@@ -287,6 +298,8 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
   and intervals that assume independence, naming the effective sample size; `ttest_ess` is allowed, and
   `assume_independent=True` is recorded in the result and its tables. synaptome can't check independence,
   so the user states it.
+- **Omnibus and pairwise tests are separate calls.** Nothing runs behind the user's back after a significant
+  omnibus test; normality tests are diagnostics, uncorrected by default.
 - **Corrections make new results.** `result.correct` and `syn.correct([...])` (one family pooled across
   results, e.g. per sensor type) never change a result in place; the family is recorded in
   `method["correction"]`.
@@ -326,6 +339,8 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
 - **Test / `PairwiseResult`**: an answer to "is there a difference?", one row per pair with p, corrected p,
   verdict and effect sizes. **Family**: the p values corrected together (a result's pairs, or several results
   with `syn.correct`).
+- **Omnibus test**: one test of all the groups at once ("do they differ at all?"). **Cluster**: neighbouring
+  coordinates whose t passes the cluster-forming threshold; its **mass** is the sum of their t.
 - **`assume_independent`**: the recorded statement that positions along an ordered unit are independent.
 - **Dimension scale**: `Dim.scale`; numeric coordinates are interval by default, others nominal.
 - **Toy study / planted effect**: a generated study from `synaptome.datasets`, and a true difference (or a

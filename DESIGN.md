@@ -171,9 +171,13 @@ q = study.compare(
 
 | Kind | Entry point | Extra roles | Answered by |
 |---|---|---|---|
-| `Compare` | `study.compare(outcome, by=...)` | `by` (exposure, 2+ levels), `reference` or `pairs` (default: all pairs), `higher_is_better` | pairwise tests, omnibus tests, per-group and per-pair estimates |
+| `Compare` | `study.compare(outcome, by=...)` | `by` (exposure, 2+ levels), `reference` or `pairs` (default: all pairs), `higher_is_better` | pairwise tests, omnibus tests, normality tests (paired: of each pair's differences), per-group, per-pair and omnibus estimates |
 | `CompareAlong` | `study.compare_along(outcome, by=..., along=...)` | as `Compare` + `along` (an ordered dimension kept unreduced) | cluster permutation; estimates per coordinate |
-| `Distribution` | `study.distribution(outcome, by=None)` | optional grouping | `describe`, normality tests |
+| `Distribution` | `study.distribution(outcome, by=None)` | optional grouping | normality tests, per-group estimates |
+
+`q.describe()` works on every kind: summary statistics per group (and per `along` coordinate), with the
+columns the scale allows (no mean or SD of an ordinal outcome; a proportion for a binary one). It tests
+nothing, so it isn't a test.
 | `Associate` *(later)* | `study.associate(outcome, predictors=...)` | predictors, covariates | correlation, OLS |
 
 `reference` and `higher_is_better` orient every answer: in results, "positive" always means the reference is
@@ -243,10 +247,17 @@ Built-in tests:
 | `Compare`, 2 groups | `wilcoxon`, `paired_ttest`, `ttest_ess` (ordered unit), `mcnemar` (binary), `bootstrap` | `mannwhitneyu`, `ttest`, `welch`, `bootstrap` |
 | `Compare`, 3+ groups (omnibus) | `friedman`, `rm_anova` | `kruskal`, `anova` |
 | `CompareAlong` | `cluster_permutation` (sign flips) | `cluster_permutation` (label shuffles) |
-| `Distribution` | `shapiro`, `normaltest` | |
+| `Distribution` (per group), `Compare` (paired: per pair of differences; independent: per group) | `shapiro`, `normaltest` | |
 
-- A pairwise test runs once per pair of the question, each on its own complete cases. Step 12a provides
-  the two-group tests (`Compare`); omnibus, cluster and normality tests come in 12b.
+- A pairwise test runs once per pair of the question, each on its own complete cases. An omnibus test runs
+  once on all the groups (paired: the units observed in every group); pairwise follow-ups are separate
+  calls, never automatic. A cluster test runs once per pair on whole curves (`along` must be ordinal or
+  above; `alternative` sets the tail; no `offset`). A normality test runs per group, or per pair of
+  differences for a paired comparison (what a paired t-test assumes).
+- Omnibus effect sizes: `friedman` → `kendalls_w`; `rm_anova` → `partial_eta_squared`; `kruskal` →
+  `epsilon_squared`; `anova` → `eta_squared`. Cluster and normality tests report none (per-coordinate sizes
+  are `q.estimate(...)` on the same `compare_along` question).
+- Default correction of a result's rows: `holm`; `none` for normality tests (a diagnostic, not a claim).
 - Default effect sizes: `wilcoxon` / `mannwhitneyu` → `rank_biserial`, `hodges_lehmann`; `paired_ttest` →
   `mean_diff`, `hedges_gz`; `ttest` / `welch` → `mean_diff`, `hedges_g`; `ttest_ess` → `mean_diff`;
   `mcnemar` → `odds_ratio`. Defaults the design doesn't allow are left out (no Hodges–Lehmann shift of an
@@ -277,7 +288,7 @@ An estimate answers "how large", with no hypothesis. Each estimator is one regis
 | per group | `mean`, `median`, `proportion` |
 | per pair, unstandardized | `mean_diff`, `hodges_lehmann`, `prop_diff`, `odds_ratio` |
 | per pair, standardized | `cohens_d`, `hedges_g`, `cohens_dz`, `hedges_gz`, `rank_biserial`, `cles` |
-| omnibus (with omnibus tests, step 12) | `eta_squared`, `partial_eta_squared`, `epsilon_squared`, `kendalls_w` |
+| omnibus (all groups at once) | `eta_squared`, `epsilon_squared` (independent), `partial_eta_squared`, `kendalls_w` (paired, 3+ groups) |
 
 ### 7.1 Intervals
 `ci="analytic"` (t, signed-rank, binomial, Wilson, Newcombe; error for estimators that have none),
@@ -300,6 +311,11 @@ What each estimator requires (refused otherwise):
 | `rank_biserial` | paired / independent | interval+ (it ranks the differences) / ordinal+ |
 | `cles` | independent | ordinal+ |
 | `prop_diff`, `odds_ratio` | paired | binary |
+| `eta_squared` / `epsilon_squared` | omnibus, independent | interval+ / ordinal+ |
+| `partial_eta_squared` / `kendalls_w` | omnibus, paired | interval+ / ordinal+ |
+
+Omnibus estimators have no analytic interval (`ci="bootstrap"`: whole units resampled when paired, each
+group on its own otherwise; or `None`) and don't read upstream replicates yet.
 
 ### 7.2 Tests reuse estimates
 A test reports its effect sizes by calling the same estimators, so a test's effect size and the standalone
@@ -329,8 +345,13 @@ r_eeg, r_mag, r_grad = syn.correct([r_eeg, r_mag, r_grad], "holm")
 Every pair of every result is pooled; each new result records the family in `method["correction"]`
 (method, alpha, size, the titles of its members). NaN p values stay out of the family.
 
+`syn.correct` takes results with one p per row: pairwise, omnibus and normality results. A cluster result
+is corrected on its own.
+
 Methods: `none`, `bonferroni`, `holm`, `fdr_bh`, `fdr_by`. A cluster result has two families: `"cluster"`
-(every cluster of every pair pooled) or `"pair"` (one p per pair, its smallest cluster p). New methods go in
+(default: every cluster of every pair pooled) or `"pair"` (one p per pair, its smallest cluster p, 1
+without a cluster; each cluster's corrected p is the larger of its pair's corrected p and its own). Within
+a pair, the permutation test already controls the error along the axis. New methods go in
 `engine/correction.py`.
 
 ## 9. Results
@@ -358,6 +379,9 @@ Behaviour:
 - `result.save(path)` / `syn.load_result(path, study=None)`: optional, a result on its own: one `.synr`
   file (an uncompressed zip of `manifest.json`, `result.json`, `table.parquet`, and one `<name>.parquet`
   per further table, e.g. the bootstrap test's `draws`).
+- Types: `PairwiseResult`, `OmnibusResult` (one row), `ClusterResult` (one row per cluster; `verdict()` one
+  row per pair, `curve()` the t per coordinate, `null()` the permutation maxima), `NormalityResult`,
+  `DescribeResult`, `EstimateResult`.
 - `result.to_frame(pretty=True, digits=2, vs=False)` / `result.to_markdown(...)`: a table to read or to
   put in a paper: statistics and estimates to `digits` decimals with true minus signs, p values in APA
   style (`.032`, `< .001`, `> .999`), each estimate and its interval in one cell (`0.42 [0.12, 0.71]`),
@@ -554,6 +578,18 @@ study.plot.comparison(r, annotate=("stars", "effect"))
   estimator the design allows can be bundled.
 - *(2026-11-26)* `vs()` on a test result flips `alternative` and `offset` with the effect sizes (so p values
   don't change) and leaves out the test statistic, which isn't symmetric for every test.
+- *(2026-11-26)* Step 12b: `q.describe()` is a method on every question, not a test. Normality tests also
+  answer `Compare` (paired: each pair's differences; independent: per group). Omnibus and pairwise tests
+  stay separate calls. Cluster tests need an `along` of ordinal scale or above, which `compare_along`
+  already requires.
+- *(2026-11-26)* Default corrections differ per test: `holm`, but `none` for normality tests. `syn.correct`
+  pools pairwise, omnibus and normality results and refuses a cluster result (its families aren't rows).
+  The cluster default family is `"cluster"` (as in mindmap).
+- *(2026-11-26)* Cluster results have no effect sizes yet (per-coordinate estimates answer how large);
+  cluster tests take `alternative` but no `offset` (the engine test has none). Omnibus estimators have no
+  analytic interval and ignore upstream replicates.
+- *(2026-11-26)* A refusal lists alternatives of the same kind (pairwise for a pairwise test, omnibus for an
+  omnibus test).
 - *(2026-11-26)* `hypotheses.Test` sets `__test__ = False`, so pytest never collects it from a user's test
   file that imports it.
 

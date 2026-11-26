@@ -284,7 +284,7 @@ def test_design_refusals(crossover, cases):
         crossover.compare("score", by="condition").test("mannwhitneyu")
     with pytest.raises(ValueError, match=r"wilcoxon is for paired comparisons.*\['mannwhitneyu', 'ttest'"):
         cases.compare("score", by="group").test("wilcoxon")
-    with pytest.raises(ValueError, match="a distribution question has no pairs"):
+    with pytest.raises(ValueError, match="a distribution question has no factor to compare"):
         cases.distribution("score", by="group").test("welch")
     with pytest.raises(ValueError, match="a compare_along question compares curves"):
         datasets.longitudinal().compare_along("weight", by="group", along="week").test("welch")
@@ -375,3 +375,156 @@ def test_a_pair_that_cant_be_tested_gives_nan():
     row = r.table.set_index("b").loc["v"]  # u == v for every subject
     assert np.isnan(row["p"]) and np.isnan(row["p_corrected"]) and not row["significant"]
     assert r.method["correction"]["size"] == 1
+
+
+# -- Omnibus tests -----------------------------------------------------------------------------
+
+
+def _eeg(methods, **kwargs):
+    return methods.compare(
+        "error", by="method", subset={"sensors": "eeg"}, reduce={"source": "median"}, **kwargs
+    )
+
+
+@pytest.mark.parametrize("name", ["friedman", "rm_anova"])
+def test_paired_omnibus_equals_the_engine(methods, name):
+    q = _eeg(methods)
+    wide = q.data.pivot(index="subject", columns="method", values="error")[list(q.design.groups)].dropna()
+    expected = engine.omnibus_paired(wide.to_numpy(), name)
+    r = q.test(name)
+    row = r.table.iloc[0]
+    assert (row["statistic"], row["p"]) == pytest.approx((expected.statistic, expected.p_value))
+    assert (row["n"], row["k"]) == (11, 3)
+    if name == "rm_anova":
+        assert (row["df1"], row["df2"]) == expected.df
+        assert row["partial_eta_squared"] == pytest.approx(expected.effect_size)
+    else:
+        assert row["df"] == expected.df and row["kendalls_w"] == pytest.approx(expected.effect_size)
+    assert r.method["correction"]["family"] == "tests"
+
+
+@pytest.mark.parametrize("name", ["kruskal", "anova"])
+def test_independent_omnibus_equals_the_engine(cases, name):
+    q = cases.compare("score", by="group")
+    data = q.data
+    samples = [data.loc[data["group"] == g, "score"].to_numpy() for g in q.design.groups]
+    expected = engine.omnibus_independent(samples, name)
+    row = q.test(name).table.iloc[0]
+    assert (row["statistic"], row["p"], row["n"]) == pytest.approx((expected.statistic, expected.p_value, 30))
+    size = "epsilon_squared" if name == "kruskal" else "eta_squared"
+    assert row[size] == pytest.approx(q.estimate(size, ci=None).table["estimate"].item())
+
+
+def test_omnibus_planted_effects(methods, cases):
+    assert _eeg(methods).test("friedman").table["significant"].item()
+    assert not cases.compare("age", by="group").test("kruskal").table["significant"].item()
+
+
+def test_omnibus_refusals(crossover, methods, cases):
+    with pytest.raises(
+        ValueError, match=r"friedman needs at least 3 groups, but 'condition' has 2.*\['rm_anova'\]"
+    ):
+        crossover.compare("score", by="condition").test("friedman")
+    with pytest.raises(ValueError, match=r"friedman is for paired comparisons.*\['kruskal', 'anova'\]"):
+        cases.compare("score", by="group").test("friedman")
+    with pytest.raises(ValueError, match="friedman has no direction"):
+        _eeg(methods).test("friedman", alternative="less")
+    with pytest.raises(ValueError, match="friedman takes no `offset`"):
+        _eeg(methods).test("friedman", offset=1.0)
+    with pytest.raises(ValueError, match="mean_diff is a pair estimate, not an effect size of friedman"):
+        _eeg(methods).test("friedman", effect_sizes="mean_diff")
+    with pytest.raises(ValueError, match="a distribution question has no factor to compare"):
+        cases.distribution("score").test("kruskal")
+
+
+# -- Cluster permutation -----------------------------------------------------------------------
+
+
+def test_paired_cluster_equals_the_engine():
+    study = datasets.simulation_benchmark(n_regions=8, n_runs=2, n_boot=2)
+    q = study.compare_along("accuracy", by="method", along="snr", reduce={"run": "mean"}, reference="wcset")
+    r = q.test("cluster_permutation", n_permutations=200, alternative="greater")
+    pair = q.pair_data("wcset", "a")
+    x = pair.pivot(index="region", columns="snr", values="wcset").to_numpy()
+    y = pair.pivot(index="region", columns="snr", values="a").to_numpy()
+    expected = engine.cluster_permutation(x, y, paired=True, n_permutations=200, tail=1, seed=0)
+    rows = r.table[r.table["b"] == "a"]
+    assert len(rows) == len(expected.clusters)
+    np.testing.assert_allclose(rows["mass"], expected.masses)
+    np.testing.assert_allclose(rows["p"], expected.p_values)
+    coords = list(q.design.along_coordinates)
+    assert rows["start"].tolist() == [coords[s] for s, _ in expected.clusters]
+    np.testing.assert_allclose(r.curve("wcset", "a")["t"], expected.t_obs)
+    assert r.method["alternative"] == "greater" and r.method["n_permutations"] == 200
+
+
+def test_independent_cluster_equals_the_engine():
+    study = datasets.longitudinal()
+    q = study.compare_along("weight", by="group", along="week", reference="treated")
+    r = q.test("cluster_permutation", n_permutations=300, cluster_alpha=0.1)
+    pair = q.pair_data("treated", "control")
+    x = pair[pair["group"] == "treated"].pivot(index="subject", columns="week", values="weight").to_numpy()
+    y = pair[pair["group"] == "control"].pivot(index="subject", columns="week", values="weight").to_numpy()
+    expected = engine.cluster_permutation(x, y, paired=False, n_permutations=300, cluster_alpha=0.1, seed=0)
+    np.testing.assert_allclose(r.table["p"], expected.p_values)
+    assert (r.table["n_a"].iloc[0], r.table["n_b"].iloc[0]) == expected.group_sizes
+
+
+def test_cluster_planted_effect_is_in_the_late_weeks():
+    study = datasets.longitudinal()
+    planted = next(p for p in study.info.extra["planted"] if "along" in p)
+    effect_weeks = {w for w, v in zip(planted["coordinates"], planted["value"], strict=True) if v != 0}
+    r = study.compare_along("weight", by="group", along="week").test(
+        "cluster_permutation", n_permutations=500
+    )
+    significant = r.table[r.table["significant"]]
+    assert len(significant) >= 1
+    for row in significant.to_dict("records"):
+        assert row["start"] in effect_weeks and row["stop"] in effect_weeks  # never in the null weeks
+
+
+def test_cluster_refusals():
+    study = datasets.longitudinal(n_per_group=6)
+    q = study.compare_along("weight", by="group", along="week")
+    with pytest.raises(ValueError, match="compare_along question compares curves: use cluster_permutation"):
+        q.test("welch")
+    with pytest.raises(ValueError, match="cluster_permutation compares curves along a dimension"):
+        study.compare("weight", by="group", subset={"week": 0}).test("cluster_permutation")
+    with pytest.raises(ValueError, match="cluster_permutation reports no effect sizes"):
+        q.test("cluster_permutation", effect_sizes="mean_diff")
+    with pytest.raises(ValueError, match="cluster_permutation takes no `offset`"):
+        q.test("cluster_permutation", offset=1.0)
+    with pytest.raises(TypeError, match=r"takes no parameter \['n_boot'\]"):
+        q.test("cluster_permutation", n_boot=10)
+
+
+# -- Normality ---------------------------------------------------------------------------------
+
+
+def test_normality_of_paired_differences(crossover):
+    q = crossover.compare("score", by="condition")
+    r = q.test("shapiro")
+    pair = q.pair_data("drug", "placebo")
+    expected = engine.normality(pair["drug"] - pair["placebo"], "shapiro")
+    row = r.table.iloc[0]
+    assert (row["a"], row["b"]) == ("drug", "placebo")
+    assert (row["statistic"], row["p"], row["n"]) == pytest.approx((expected.statistic, expected.p_value, 24))
+    assert r.method["correction"]["method"] == "none"
+    assert r.correct("holm").method["correction"]["family"] == "pairs"
+
+
+def test_normality_per_group_and_overall(cases):
+    r = cases.compare("score", by="group").test("shapiro")  # independent: per group
+    data = cases.compare("score", by="group").data
+    expected = engine.normality(data.loc[data["group"] == "control", "score"], "shapiro")
+    assert r.table.set_index("group").loc["control", "p"] == pytest.approx(expected.p_value)
+    overall = cases.distribution("score").test("normaltest")
+    assert len(overall.table) == 1 and overall.table["n"].item() == 30
+    assert cases.distribution("score", by="group").test("shapiro").method["correction"]["family"] == "groups"
+
+
+def test_normality_refusals(cases):
+    with pytest.raises(ValueError, match="shapiro has no direction"):
+        cases.distribution("score").test("shapiro", alternative="greater")
+    with pytest.raises(ValueError, match="shapiro reports no effect sizes"):
+        cases.distribution("score").test("shapiro", effect_sizes=("mean",))

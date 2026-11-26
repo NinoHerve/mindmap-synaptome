@@ -33,30 +33,61 @@ def test_mcnemar_is_the_engine_test_and_takes_no_offset():
 
 
 def test_every_test_is_listed_once():
-    assert set(TESTS) == {
-        "wilcoxon",
-        "paired_ttest",
-        "ttest_ess",
-        "mcnemar",
-        "mannwhitneyu",
-        "ttest",
-        "welch",
-        "bootstrap",
+    assert {name: t.result for name, t in TESTS.items()} == {
+        "wilcoxon": "pairwise",
+        "paired_ttest": "pairwise",
+        "ttest_ess": "pairwise",
+        "mcnemar": "pairwise",
+        "mannwhitneyu": "pairwise",
+        "ttest": "pairwise",
+        "welch": "pairwise",
+        "bootstrap": "pairwise",
+        "friedman": "omnibus",
+        "rm_anova": "omnibus",
+        "kruskal": "omnibus",
+        "anova": "omnibus",
+        "cluster_permutation": "cluster",
+        "shapiro": "normality",
+        "normaltest": "normality",
     }
-    assert all(t.answers == ("compare",) and t.result == "pairwise" for t in TESTS.values())
+    assert all(t.answers == ("compare",) for t in TESTS.values() if t.result in ("pairwise", "omnibus"))
+    assert get("cluster_permutation").answers == ("compare_along",)
+    assert get("shapiro").answers == ("distribution", "compare")
 
 
-def test_default_effect_sizes_are_pair_estimators_of_the_design():
+def test_default_effect_sizes_are_estimators_of_the_design():
     assert get("wilcoxon").effect_sizes == ("rank_biserial", "hodges_lehmann")
     assert get("mannwhitneyu").effect_sizes == ("rank_biserial", "hodges_lehmann")
     assert get("paired_ttest").effect_sizes == ("mean_diff", "hedges_gz")
     assert get("ttest").effect_sizes == get("welch").effect_sizes == ("mean_diff", "hedges_g")
     assert get("mcnemar").effect_sizes == ("odds_ratio",)
+    assert get("friedman").effect_sizes == ("kendalls_w",)
+    assert get("rm_anova").effect_sizes == ("partial_eta_squared",)
+    assert get("kruskal").effect_sizes == ("epsilon_squared",)
+    assert get("anova").effect_sizes == ("eta_squared",)
+    family = {"pairwise": "pair", "omnibus": "omnibus"}
     for t in TESTS.values():
+        if t.result not in family:
+            assert t.effect_sizes == ()
         for name in t.effect_sizes:
             est = get_estimator(name)
-            assert est.family == "pair"
+            assert est.family == family[t.result]
             assert set(t.designs) <= set(est.designs)
+
+
+def test_omnibus_cluster_and_normality_functions_are_the_engine():
+    wide = np.column_stack([X, Y, X + 0.5])
+    assert get("friedman").function(wide) == engine.omnibus_paired(wide, "friedman")
+    assert get("rm_anova").function(wide) == engine.omnibus_paired(wide, "rm_anova")
+    assert get("kruskal").function([X, Y]) == engine.omnibus_independent([X, Y], "kruskal")
+    assert get("anova").function([X, Y]) == engine.omnibus_independent([X, Y], "anova")
+    assert get("shapiro").function(X) == engine.normality(X, "shapiro")
+    big = RNG.normal(0.0, 1.0, 40)  # normaltest warns below 20 values
+    assert get("normaltest").function(big) == engine.normality(big, "normaltest")
+    assert get("cluster_permutation").function is engine.cluster_permutation
+    assert get("friedman").min_groups == 3 and get("rm_anova").min_groups == 2
+    assert get("shapiro").correction == "none" and get("cluster_permutation").correction == "holm"
+    assert get("cluster_permutation").params == {"n_permutations": 1000, "cluster_alpha": 0.05, "seed": 0}
 
 
 def test_requirements():
@@ -76,3 +107,5 @@ def test_unknown_names_and_invalid_entries():
         get("sign")
     with pytest.raises(ValueError, match="Unknown ordered_unit 'maybe'"):
         Test("x", ("compare",), ("paired",), ("ratio",), False, None, ordered_unit="maybe")
+    with pytest.raises(ValueError, match="Unknown result 'table'"):
+        Test("x", ("compare",), ("paired",), ("ratio",), False, None, result="table")

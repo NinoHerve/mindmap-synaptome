@@ -13,7 +13,11 @@ from typing import TYPE_CHECKING, Any
 import pandas as pd
 
 if TYPE_CHECKING:
+    from .cluster import ClusterResult
+    from .describe import DescribeResult
     from .estimate import EstimateResult
+    from .normality import NormalityResult
+    from .omnibus import OmnibusResult
     from .pairwise import PairwiseResult
 
 __all__ = [
@@ -41,6 +45,10 @@ LABELS = {
     "hedges_gz": "Hedges' gz",
     "rank_biserial": "Rank-biserial r",
     "cles": "CLES",
+    "eta_squared": "η²",
+    "epsilon_squared": "ε²",
+    "partial_eta_squared": "Partial η²",
+    "kendalls_w": "Kendall's W",
 }
 _STATISTICS = {
     "wilcoxon": "W",
@@ -50,6 +58,12 @@ _STATISTICS = {
     "welch": "t",
     "mannwhitneyu": "U",
     "mcnemar": "b",
+    "friedman": "χ²",
+    "kruskal": "H",
+    "rm_anova": "F",
+    "anova": "F",
+    "shapiro": "W",
+    "normaltest": "K²",
 }
 _TEST_NAMES = {
     "wilcoxon": "Wilcoxon signed-rank test",
@@ -60,6 +74,13 @@ _TEST_NAMES = {
     "mannwhitneyu": "Mann-Whitney U test",
     "mcnemar": "Exact McNemar test",
     "bootstrap": "Bootstrap test",
+    "friedman": "Friedman test",
+    "rm_anova": "Repeated-measures ANOVA",
+    "kruskal": "Kruskal-Wallis test",
+    "anova": "One-way ANOVA",
+    "cluster_permutation": "Cluster permutation test",
+    "shapiro": "Shapiro-Wilk test",
+    "normaltest": "D'Agostino-Pearson test",
 }
 _CORRECTIONS = {
     "bonferroni": "Bonferroni",
@@ -181,6 +202,10 @@ def _correction_note(correction: Mapping | None) -> str | None:
         return f"p values corrected with {name} across {size} comparisons of {members} results."
     if size <= 1:
         return None
+    if correction.get("family") == "cluster":
+        return f"p values corrected with {name} across {size} clusters."
+    if correction.get("family") == "pair":
+        return f"p values corrected with {name} across {size} pairs (smallest cluster p of each)."
     return f"p values corrected with {name} across {size} comparisons."
 
 
@@ -293,7 +318,7 @@ def pretty_estimate(result: EstimateResult, digits: int, vs: bool) -> pd.DataFra
     out: dict[str, Any] = {}
     if method["family"] == "pair":
         out.update(_pair_columns(table, vs))
-    elif spec.get("by") is not None:
+    elif method["family"] == "group" and spec.get("by") is not None:
         out[str(spec["by"])] = table[spec["by"]].astype(str)
     along = spec.get("along")
     if along is not None and along in table.columns:
@@ -329,3 +354,172 @@ def estimate_notes(result: EstimateResult, vs: bool) -> list[str]:
         if note:
             notes.append(note)
     return notes
+
+
+def _correction_columns(out: dict, table: pd.DataFrame, correction: Mapping | None) -> None:
+    out["p"] = table["p"].map(format_p)
+    if _show_corrected(correction):
+        out[f"p ({correction['method']})"] = table["p_corrected"].map(format_p)
+
+
+def _effect_columns(out: dict, table: pd.DataFrame, method: Mapping, digits: int) -> None:
+    for name in method.get("effect_sizes", {}):
+        label = LABELS.get(name, name)
+        has_ci = f"{name}_ci_low" in table.columns
+        header = f"{label} [{_confidence(method)}]" if has_ci else label
+        out[header] = _estimate_cells(table, name, f"{name}_ci_low", f"{name}_ci_high", digits)
+
+
+def pretty_omnibus(result: OmnibusResult, digits: int) -> pd.DataFrame:
+    method, table = result.method, result.table
+    out: dict[str, Any] = {
+        _STATISTICS.get(method["test"], "Statistic"): table["statistic"].map(
+            lambda x: format_number(x, digits)
+        )
+    }
+    if "df1" in table.columns:
+        out["df"] = [f"{_whole(a)}, {_whole(b)}" for a, b in zip(table["df1"], table["df2"], strict=True)]
+    elif "df" in table.columns:
+        out["df"] = table["df"].map(_whole)
+    _correction_columns(out, table, method.get("correction"))
+    out["n"] = table["n"].map(_whole)
+    out["k"] = table["k"].map(_whole)
+    _effect_columns(out, table, method, digits)
+    return pd.DataFrame(out)
+
+
+def omnibus_notes(result: OmnibusResult) -> list[str]:
+    method, spec = result.method, result.question_spec
+    groups = int(result.table["k"].iloc[0])
+    unit = "units observed in every group" if method["design"] == "paired" else "values"
+    notes = [
+        f"{_TEST_NAMES.get(method['test'], method['test'])} across {groups} groups of {spec.get('by')!r}; "
+        f"n counts {unit}."
+    ]
+    for note in (_correction_note(method.get("correction")), _independence_note(method, spec)):
+        if note:
+            notes.append(note)
+    return notes
+
+
+def _span(start: Any, stop: Any, digits: int) -> str:
+    def show(x):
+        return (
+            format_number(x, digits)
+            if isinstance(x, float) and not float(x).is_integer()
+            else str(int(x) if isinstance(x, float) else x)
+        )
+
+    return show(start) if start == stop else f"{show(start)}\u2013{show(stop)}"
+
+
+def pretty_cluster(result: ClusterResult, digits: int, vs: bool) -> pd.DataFrame:
+    method, spec = result.method, result.question_spec
+    table = result.vs() if vs else result.table
+    out = dict(_pair_columns(table, vs)) if len(table) else {"Reference" if vs else "Pair": []}
+    if vs and method["alternative"] != "two-sided":
+        out["H1"] = [f"{_SYMBOLS[alt]} 0" for alt in table["alternative"]]
+    out[str(spec.get("along", "along"))] = [
+        _span(a, b, digits) for a, b in zip(table["start"], table["stop"], strict=True)
+    ]
+    out["Mass"] = table["mass"].map(lambda x: format_number(x, digits))
+    _correction_columns(out, table, method.get("correction"))
+    counts = _counts(table, vs)
+    if counts is not None:
+        out["n"] = counts
+    return pd.DataFrame(out)
+
+
+def cluster_notes(result: ClusterResult, vs: bool) -> list[str]:
+    method, spec = result.method, result.question_spec
+    sided = "two-sided" if method["alternative"] == "two-sided" else f"one-sided ({method['alternative']})"
+    shuffle = "sign flips" if method["design"] == "paired" else "label shuffles"
+    notes = [
+        f"Cluster permutation test along {spec.get('along')!r} ({method['n_permutations']} {shuffle}, seed "
+        f"{method['seed']}; clusters formed at cluster_alpha = {format_p(method['cluster_alpha'])}), "
+        f"{sided}. "
+        "Mass: sum of the t values of the cluster."
+    ]
+    verdict = result.verdict()
+    empty = verdict[verdict["n_clusters"] == 0]
+    if len(empty):
+        names = ", ".join(f"{a} {MINUS} {b}" for a, b in zip(empty["a"], empty["b"], strict=True))
+        notes.append(f"No cluster formed for {names}.")
+    for note in (
+        _correction_note(method.get("correction")),
+        _independence_note(method, spec),
+        _vs_note(spec, vs),
+    ):
+        if note:
+            notes.append(note.replace("positive differences", "positive masses"))
+    return notes
+
+
+def pretty_normality(result: NormalityResult, digits: int) -> pd.DataFrame:
+    method, spec, table = result.method, result.question_spec, result.table
+    if "a" in table.columns:
+        out: dict[str, Any] = {"Differences": table["a"].astype(str) + f" {MINUS} " + table["b"].astype(str)}
+    elif spec.get("by") is not None and spec["by"] in table.columns:
+        out = {str(spec["by"]): table[spec["by"]].astype(str)}
+    else:
+        out = {}
+    out[_STATISTICS.get(method["test"], "Statistic")] = table["statistic"].map(
+        lambda x: format_number(x, digits)
+    )
+    _correction_columns(out, table, method.get("correction"))
+    out["n"] = table["n"].map(_whole)
+    return pd.DataFrame(out)
+
+
+def normality_notes(result: NormalityResult) -> list[str]:
+    method = result.method
+    what = "of each pair's differences" if "a" in result.table.columns else "per group"
+    if "a" not in result.table.columns and len(result.table) == 1 and result.question_spec.get("by") is None:
+        what = "of all values"
+    notes = [
+        f"{_TEST_NAMES.get(method['test'], method['test'])} {what}. The null hypothesis is normality: a "
+        "small "
+        "p is evidence against it."
+    ]
+    note = _correction_note(method.get("correction"))
+    if note:
+        notes.append(note)
+    return notes
+
+
+def pretty_describe(result: DescribeResult, digits: int) -> pd.DataFrame:
+    spec, table = result.question_spec, result.table
+    out: dict[str, Any] = {}
+    for role in ("by", "along"):
+        name = spec.get(role)
+        if name is not None and name in table.columns:
+            out[str(name)] = table[name].astype(str)
+    out["n"] = table["n"].map(_whole)
+    if table["missing"].any():
+        out["Missing"] = table["missing"].map(_whole)
+    if "mean" in table.columns:
+        out["Mean (SD)"] = [
+            f"{format_number(m, digits)} ({format_number(sd, digits)})"
+            for m, sd in zip(table["mean"], table["sd"], strict=True)
+        ]
+    if "median" in table.columns:
+        out["Median [IQR]"] = [
+            format_estimate(m, a, b, digits)
+            for m, a, b in zip(table["median"], table["q1"], table["q3"], strict=True)
+        ]
+        out["Range"] = [
+            f"{format_number(a, digits)} to {format_number(b, digits)}"
+            for a, b in zip(table["min"], table["max"], strict=True)
+        ]
+    if "proportion" in table.columns:
+        out["Proportion"] = table["proportion"].map(lambda x: format_number(x, digits))
+    return pd.DataFrame(out)
+
+
+def describe_notes(result: DescribeResult) -> list[str]:
+    method = result.method
+    if method.get("binary"):
+        return ["Proportion of True values."]
+    if method.get("scale") == "ordinal":
+        return ["Ordinal values: medians and quartiles only (linear interpolation)."]
+    return [f"SD with n {MINUS} 1; quartiles by linear interpolation."]

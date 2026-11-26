@@ -10,14 +10,13 @@ from collections.abc import Sequence
 import numpy as np
 
 from .. import engine
-from .pairwise import PairwiseResult
+from .cluster import ClusterResult
+from .tested import RowsResult
 
 __all__ = ["correct"]
 
 
-def correct(
-    results: Sequence[PairwiseResult], method: str = "holm", alpha: float = 0.05
-) -> list[PairwiseResult]:
+def correct(results: Sequence[RowsResult], method: str = "holm", alpha: float = 0.05) -> list[RowsResult]:
     """
     Corrects the p values of several results as **one family**: every pair of every result is pooled, so
     `syn.correct([r_eeg, r_mag, r_grad], "holm")` controls the error rate over the three sensor types
@@ -25,8 +24,9 @@ def correct(
 
     Parameters
     ----------
-    results: sequence of PairwiseResult
-        Test results (`q.test(...)`), each counted once.
+    results: sequence of results
+        Test results with one p per row (pairwise, omnibus, normality; `q.test(...)`), each counted once.
+        Cluster results are corrected on their own, with `r.correct(family=...)`.
 
     method: str, optional
         `"holm"` (default), `"bonferroni"`, `"fdr_bh"`, `"fdr_by"` or `"none"`.
@@ -36,7 +36,7 @@ def correct(
 
     Returns
     -------
-    list[PairwiseResult]
+    list
         New results, in the order given. Each records the pooled family in `method["correction"]`
         (method, alpha, size and the titles of its members).
     """
@@ -44,7 +44,12 @@ def correct(
     if not results:
         raise ValueError("correct() needs at least one result.")
     for r in results:
-        if not isinstance(r, PairwiseResult):
+        if isinstance(r, ClusterResult):
+            raise TypeError(
+                "correct() takes results with one p per row; a cluster result has two families: correct it "
+                "with r.correct(family='cluster' | 'pair')."
+            )
+        if not isinstance(r, RowsResult):
             raise TypeError(
                 f"correct() takes test results (q.test(...)), got {type(r).__name__}. Estimates have no p "
                 "values to correct."

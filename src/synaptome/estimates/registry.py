@@ -14,7 +14,7 @@ from .. import engine
 
 __all__ = ["ESTIMATORS", "FAMILIES", "FLIPS", "Estimator", "get"]
 
-FAMILIES = ("group", "pair")
+FAMILIES = ("group", "pair", "omnibus")
 FLIPS = ("negate", "complement", "reciprocal")
 _INTERVAL_PLUS = ("interval", "ratio")
 _ORDINAL_PLUS = ("ordinal", "interval", "ratio")
@@ -29,7 +29,8 @@ class Estimator:
     ----------
     name: str
     family: str
-        `"group"` (one value per group) or `"pair"` (one value per pair of groups, `a - b`).
+        `"group"` (one value per group), `"pair"` (one value per pair of groups, `a - b`) or `"omnibus"`
+        (one value for all the groups together).
     designs: tuple[str, ...]
         For pair estimators: `"paired"` and / or `"independent"`. Group estimators: `("any",)`.
     scales: tuple[str, ...] | dict
@@ -38,7 +39,8 @@ class Estimator:
     binary: bool | None
         True: needs a binary outcome; False: refuses one; None: either.
     functions: dict
-        `{design: callable}`: group `f(x)`, paired `f(x, y)` (matched arrays), independent `f(a, b)`.
+        `{design: callable}`: group `f(x)`, paired `f(x, y)` (matched arrays), independent `f(a, b)`;
+        omnibus `f(*samples)`, one sample per group (paired: matched arrays).
     intervals: dict
         `{design: callable}` analytic intervals, called like the function plus `level=` (and `n_eff=`
         when `n_eff_interval`); a design missing here has no analytic interval.
@@ -51,6 +53,8 @@ class Estimator:
     n_eff_interval: bool
         The analytic interval accounts for serial correlation through an effective sample size, so it
         stays valid with an ordered unit (`unit="time"`).
+    min_groups: int
+        Omnibus estimators: the fewest groups they need (Kendall's W: 3).
     description: str
     """
 
@@ -64,6 +68,7 @@ class Estimator:
     bounded: bool = False
     flip: str | None = None
     n_eff_interval: bool = False
+    min_groups: int = 2
     description: str = ""
 
     def __post_init__(self):
@@ -106,6 +111,24 @@ def _paired(f: Callable) -> Callable:
         return f(x, y, paired=True)
 
     return paired
+
+
+def _wide(f: Callable) -> Callable:
+    """`f(wide)` of an `(n_units, k)` table, called with one matched array per group."""
+
+    def omnibus(*samples):
+        return f(np.column_stack(samples))
+
+    return omnibus
+
+
+def _samples(f: Callable) -> Callable:
+    """`f(samples)` of a list of samples, called with one array per group."""
+
+    def omnibus(*samples):
+        return f(list(samples))
+
+    return omnibus
 
 
 ESTIMATORS: dict[str, Estimator] = {
@@ -252,6 +275,47 @@ ESTIMATORS: dict[str, Estimator] = {
             bounded=True,
             flip="complement",
             description="Common-language effect size: P(a > b), ties counting half.",
+        ),
+        Estimator(
+            "eta_squared",
+            "omnibus",
+            ("independent",),
+            _INTERVAL_PLUS,
+            False,
+            {"independent": _samples(engine.eta_squared)},
+            bounded=True,
+            description="Eta-squared: share of the variance between groups (goes with the ANOVA).",
+        ),
+        Estimator(
+            "epsilon_squared",
+            "omnibus",
+            ("independent",),
+            _ORDINAL_PLUS,
+            False,
+            {"independent": _samples(engine.epsilon_squared)},
+            bounded=True,
+            description="Epsilon-squared: H / (N - 1) (goes with the Kruskal-Wallis test).",
+        ),
+        Estimator(
+            "partial_eta_squared",
+            "omnibus",
+            ("paired",),
+            _INTERVAL_PLUS,
+            False,
+            {"paired": _wide(engine.partial_eta_squared_rm)},
+            bounded=True,
+            description="Partial eta-squared of a repeated-measures design (goes with the RM ANOVA).",
+        ),
+        Estimator(
+            "kendalls_w",
+            "omnibus",
+            ("paired",),
+            _ORDINAL_PLUS,
+            False,
+            {"paired": _wide(engine.kendalls_w)},
+            bounded=True,
+            min_groups=3,
+            description="Kendall's W: agreement of the units' rankings (goes with the Friedman test).",
         ),
     ]
 }

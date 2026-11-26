@@ -264,24 +264,28 @@ class Question:
         alternative: str = "two-sided",
         offset: float | None = None,
         effect_sizes: str | tuple[str, ...] | list[str] | None = None,
-        correction: str = "holm",
+        correction: str | None = None,
         alpha: float = 0.05,
         assume_independent: bool = False,
         **params: Any,
     ):
         """
-        Is there a difference? Runs test `name` (see `synaptome.hypotheses.TESTS`) once per pair of the
-        question, each on its own complete cases, with effect sizes and corrected p values. Refuses a test
-        the design doesn't suit, naming those that do.
+        Is there a difference? Runs test `name` (see `synaptome.hypotheses.TESTS`) with effect sizes and
+        corrected p values. Refuses a test the design doesn't suit, naming those that do.
 
         Parameters
         ----------
         name: str
-            Paired: `wilcoxon`, `paired_ttest`, `ttest_ess` (ordered unit), `mcnemar` (binary).
-            Independent: `mannwhitneyu`, `ttest`, `welch`. Either: `bootstrap`.
+            Two groups, once per pair of the question on its own complete cases: paired `wilcoxon`,
+            `paired_ttest`, `ttest_ess` (ordered unit), `mcnemar` (binary); independent `mannwhitneyu`,
+            `ttest`, `welch`; either `bootstrap`. All groups at once (omnibus): paired `friedman` (3+),
+            `rm_anova`; independent `kruskal`, `anova`. Curves (`compare_along`): `cluster_permutation`.
+            Normality (`distribution` per group; `compare`: per pair of differences when paired, per
+            group when independent): `shapiro`, `normaltest`.
 
         alternative: str, optional
-            `"two-sided"` (default), `"greater"` (H1: `a - b > offset`) or `"less"`.
+            `"two-sided"` (default), `"greater"` (H1: `a - b > offset`) or `"less"`. Pairwise and cluster
+            tests only.
 
         offset: float, optional
             The difference tested against (default 0; for `bootstrap`, the estimator's null: 0, 0.5 for
@@ -289,14 +293,17 @@ class Question:
             than 0.1? Effect sizes always describe the raw difference; only the p value moves.
 
         effect_sizes: str | sequence of str, optional
-            Pair estimators to report, each with its analytic interval when it has one (coverage
-            `1 - alpha`). Default: the test's own (`wilcoxon`: rank-biserial and Hodges-Lehmann; t-tests:
-            mean difference and Hedges' g / gz; `mcnemar`: odds ratio), those the design allows. `()`:
-            none. They equal `q.estimate(name)`.
+            Pair (or, for omnibus tests, omnibus) estimators to report, each with its analytic interval when
+            it has one (coverage `1 - alpha`). Default: the test's own (`wilcoxon`: rank-biserial and
+            Hodges-Lehmann; t-tests: mean difference and Hedges' g / gz; `mcnemar`: odds ratio; `friedman`:
+            Kendall's W; `rm_anova`: partial eta-squared; `kruskal`: epsilon-squared; `anova`:
+            eta-squared), those the design allows. `()`: none. They equal `q.estimate(name)`.
 
         correction: str, optional
-            Across the question's pairs: `"holm"` (default; nothing changes with one pair), `"bonferroni"`,
-            `"fdr_bh"`, `"fdr_by"`, `"none"`. Across several results: `synaptome.correct`.
+            Across the result's rows: `"holm"`, `"bonferroni"`, `"fdr_bh"`, `"fdr_by"`, `"none"`. Default:
+            `"holm"` (nothing changes with one row), `"none"` for normality tests (a diagnostic); cluster
+            tests pool every cluster (`result.correct(family="pair")` for one p per pair). Across several
+            results: `synaptome.correct`.
 
         alpha: float, optional
             Threshold of `significant` (default 0.05).
@@ -309,13 +316,14 @@ class Question:
         **params:
             Test parameters: `zero_method` (`wilcoxon`: `"wilcox"`, `"pratt"`, `"zsplit"`); `estimator`
             (default `"mean_diff"`), `n_boot`, `seed`, `interval`, `replicates` (`bootstrap`, as in
-            `estimate`).
+            `estimate`); `n_permutations` (1000), `cluster_alpha` (0.05, sets the cluster-forming
+            threshold), `seed` (0) (`cluster_permutation`).
 
         Returns
         -------
-        PairwiseResult
+        PairwiseResult | OmnibusResult | ClusterResult | NormalityResult
         """
-        from ..results.pairwise import run_test
+        from ..results.run import run_test
 
         return run_test(
             self,
@@ -328,6 +336,20 @@ class Question:
             assume_independent=assume_independent,
             **params,
         )
+
+    def describe(self):
+        """
+        Summary statistics of the outcome, per group (and per `along` coordinate), from `q.data`: `n`,
+        `missing`, `mean`, `sd`, `median`, `q1`, `q3`, `min`, `max` for interval or ratio values; no mean
+        or SD for ordinal ones; `proportion` for binary ones.
+
+        Returns
+        -------
+        DescribeResult
+        """
+        from ..results.describe import run_describe
+
+        return run_describe(self)
 
     # -- serialization -----------------------------------------------------------------------------
 

@@ -180,16 +180,18 @@ Step 12 was split on 2026-11-26 (DESIGN §14): 12a carries the manuscript's P0.
   several tests).
 
 ### 12b. Omnibus, cluster, normality, describe
-- [ ] Omnibus effect sizes in `estimates/` (moved from step 11): `eta_squared`, `partial_eta_squared`,
-      `epsilon_squared`, `kendalls_w`
-- [ ] Registry entries: `friedman`, `rm_anova`, `kruskal`, `anova` (3+ groups); `cluster_permutation`
-      (`CompareAlong`); `shapiro`, `normaltest` (`Distribution`)
-- [ ] `OmnibusResult`, `NormalityResult`, `DescribeResult`, `ClusterResult` (`correct(family=)`, per-pair
-      verdict); formatted tables for each
+- [x] Omnibus effect sizes in `estimates/` (moved from step 11): `eta_squared`, `partial_eta_squared`,
+      `epsilon_squared`, `kendalls_w` (bootstrap or no interval)
+- [x] Registry entries: `friedman`, `rm_anova`, `kruskal`, `anova` (3+ groups); `cluster_permutation`
+      (`CompareAlong`); `shapiro`, `normaltest` (`Distribution`, and `Compare`: per pair of differences
+      when paired)
+- [x] `OmnibusResult`, `NormalityResult`, `DescribeResult` (`q.describe()`), `ClusterResult`
+      (`correct(family=)`, `verdict()`, `curve()`, `null()`, `vs()`); formatted tables for each
 - Reference: mindmap `metric/results.py` (`ClusterResult.correct`), `metric/stat.py`
 - **Tests:** each test equals the engine on the question's table; cluster families; planted curve effect
-  found in `longitudinal`, null weeks not; omnibus effect sizes against the engine.
-- **Tutorial:** create `11_comparing_along_a_dimension`.
+  found in `longitudinal` (only in the planted weeks), paired cluster on `simulation_benchmark`; omnibus
+  effect sizes against the engine; describe against pandas.
+- **Tutorial:** create `11_comparing_along_a_dimension`; extend `10` (omnibus, normality, describe).
 
 ### 13. Protocol and storage of questions
 Time-sensitive (TODO.md P3): the manuscript's "before data" timing needs this before its metrics run.

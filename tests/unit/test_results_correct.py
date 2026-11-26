@@ -93,3 +93,14 @@ def test_refusals(per_sensor):
         syn.correct([per_sensor[0], per_sensor[0]])
     with pytest.raises(ValueError, match="Unknown correction method 'sidak'"):
         syn.correct(per_sensor, "sidak")
+
+
+def test_omnibus_and_normality_results_join_a_family(per_sensor):
+    q = per_sensor[0].question
+    omnibus, normality = q.test("friedman"), q.test("shapiro")
+    out = syn.correct([per_sensor[0], omnibus, normality], "holm")
+    pooled = np.concatenate([per_sensor[0].table["p"], omnibus.table["p"], normality.table["p"]])
+    np.testing.assert_allclose(
+        np.concatenate([r.table["p_corrected"] for r in out]), engine.correct_pvalues(pooled, "holm")[0]
+    )
+    assert out[0].method["correction"]["size"] == len(pooled)

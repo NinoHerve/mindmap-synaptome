@@ -265,7 +265,7 @@ def test_design_and_kind_refusals(crossover, cases):
         ValueError, match=r"prop_diff is for paired comparisons, but 'group' is a between-subject factor"
     ):
         cases.compare("score", by="group").estimate("prop_diff")
-    with pytest.raises(ValueError, match="a distribution question has no pairs"):
+    with pytest.raises(ValueError, match="a distribution question has no factor to compare"):
         cases.distribution("score", by="group").estimate("mean_diff")
 
 
@@ -372,3 +372,66 @@ def test_mean_diff_interval_coverage():
         row = study.compare("score", by="condition", reference="drug").estimate("mean_diff").table.iloc[0]
         hits += row["ci_low"] < 5.0 < row["ci_high"]
     assert 0.9 <= hits / 200 <= 0.99
+
+
+# -- Omnibus estimators ------------------------------------------------------------------------
+
+
+def _wide(q):
+    data = q.data
+    wide = data.pivot(index="subject", columns=q.design.by, values=q.design.outcome)
+    return wide[list(q.design.groups)].dropna()
+
+
+def test_omnibus_estimates_equal_the_engine(methods):
+    q = methods.compare("error", by="method", subset={"sensors": "eeg"}, reduce={"source": "median"})
+    wide = _wide(q)
+    w = q.estimate("kendalls_w", ci=None).table
+    assert w["estimate"].item() == pytest.approx(engine.kendalls_w(wide.to_numpy()))
+    assert (w["n"].item(), w["k"].item()) == (11, 3)  # subjects observed with every method
+    eta = q.estimate("partial_eta_squared", ci=None).table["estimate"].item()
+    assert eta == pytest.approx(engine.partial_eta_squared_rm(wide.to_numpy()))
+
+
+def test_independent_omnibus_estimates(cases):
+    q = cases.compare("score", by="group")
+    data = q.data
+    samples = [data.loc[data["group"] == g, "score"].to_numpy() for g in q.design.groups]
+    assert q.estimate("eta_squared", ci=None).table["estimate"].item() == pytest.approx(
+        engine.eta_squared(samples)
+    )
+    e = q.estimate("epsilon_squared", ci=None).table
+    assert e["estimate"].item() == pytest.approx(engine.epsilon_squared(samples))
+    assert (e["n"].item(), e["k"].item()) == (30, 2)
+
+
+def test_omnibus_bootstrap_is_reproducible(methods):
+    q = methods.compare("error", by="method", subset={"sensors": "mag"}, reduce={"source": "median"})
+    a = q.estimate("partial_eta_squared", ci="bootstrap", n_boot=100, interval="percentile").table
+    b = q.estimate("partial_eta_squared", ci="bootstrap", n_boot=100, interval="percentile").table
+    pd.testing.assert_frame_equal(a, b)
+    assert a["ci_low"].item() <= a["estimate"].item() <= a["ci_high"].item() <= 1
+
+
+def test_omnibus_refusals(crossover, cases, methods):
+    with pytest.raises(ValueError, match=r"kendalls_w needs at least 3 groups, but 'condition' has 2"):
+        crossover.compare("score", by="condition").estimate("kendalls_w", ci=None)
+    with pytest.raises(
+        ValueError,
+        match=r"eta_squared is for independent comparisons.*\['partial_eta_squared', 'kendalls_w'\]",
+    ):
+        methods.compare(
+            "error", by="method", subset={"sensors": "eeg"}, reduce={"source": "median"}
+        ).estimate("eta_squared", ci=None)
+    with pytest.raises(ValueError, match="eta_squared has no analytic interval"):
+        cases.compare("score", by="group").estimate("eta_squared")
+    with pytest.raises(ValueError, match="compares groups, but a distribution question has no factor"):
+        cases.distribution("score").estimate("eta_squared", ci=None)
+    with pytest.raises(ValueError, match="vs\\(\\) compares pairs; eta_squared is an omnibus estimate"):
+        cases.compare("score", by="group").estimate("eta_squared", ci=None).vs()
+    bench = datasets.simulation_benchmark(n_regions=4, n_runs=2, n_boot=5)
+    q = bench.compare("accuracy", by="method", subset={"snr": 10}, reduce={"run": "mean"})
+    with pytest.raises(ValueError, match="Upstream replicates aren't supported for omnibus estimators"):
+        q.estimate("partial_eta_squared", ci="bootstrap", replicates="accuracy_boot")
+    auto = q.estimate("partial_eta_squared", ci="bootstrap", n_boot=20, interval="percentile")
+    assert auto.method["replicates"] is None  # resampled, not the upstream draws

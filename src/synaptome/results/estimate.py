@@ -54,7 +54,8 @@ class EstimateResult(Result):
             Bootstrap diagnostics are left out (they don't transform like the estimate).
         """
         if self._method["family"] != "pair":
-            raise ValueError(f"vs() compares pairs; {self.estimator} is a per-group estimate.")
+            what = "a per-group" if self._method["family"] == "group" else "an omnibus"
+            raise ValueError(f"vs() compares pairs; {self.estimator} is {what} estimate.")
         reference = self._spec.get("reference") if reference is None else reference
         if reference is None:
             raise ValueError(

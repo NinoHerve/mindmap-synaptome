@@ -12,7 +12,9 @@ from functools import partial
 
 from .. import engine
 
-__all__ = ["TESTS", "Test", "get"]
+__all__ = ["RESULTS", "TESTS", "Test", "get"]
+
+RESULTS = ("pairwise", "omnibus", "cluster", "normality")
 
 _INTERVAL_PLUS = ("interval", "ratio")
 _ORDINAL_PLUS = ("ordinal", "interval", "ratio")
@@ -28,16 +30,18 @@ class Test:
     ----------
     name: str
     answers: tuple[str, ...]
-        The question kinds it answers (`"compare"`).
+        The question kinds it answers (`"compare"`, `"compare_along"`, `"distribution"`).
     designs: tuple[str, ...]
-        `"paired"` and / or `"independent"`.
+        `"paired"` and / or `"independent"`; `"any"` also allows a question without a factor.
     scales: tuple[str, ...] | None
         Scales of the analysed values it accepts; None: those of its estimator (`bootstrap`).
     binary: bool | None
         True: needs a binary outcome; False: refuses one; None: either.
     function: callable | None
-        `f(x, y, alternative=, offset=, **params) -> engine.StatResult` on one pair's samples (paired:
-        matched arrays); None for `bootstrap`, which reads its estimator's draws.
+        Pairwise: `f(x, y, alternative=, offset=, **params) -> engine.StatResult` on one pair's samples
+        (paired: matched arrays); None for `bootstrap`, which reads its estimator's draws. Omnibus: `f(wide)`
+        (paired, units x groups) or `f(samples)`. Cluster: `engine.cluster_permutation`. Normality:
+        `f(x)`.
     params: dict
         Further parameters and their defaults (`zero_method`, `n_boot`, ...).
     effect_sizes: tuple[str, ...]
@@ -49,7 +53,11 @@ class Test:
     offset: bool
         Whether it takes an `offset` (a margin the difference is tested against).
     result: str
-        The result it produces (`"pairwise"`).
+        The result it produces: `"pairwise"`, `"omnibus"`, `"cluster"` or `"normality"`.
+    min_groups: int
+        Omnibus tests: the fewest groups they need (Friedman: 3).
+    correction: str
+        Default correction of its rows (`"holm"`; `"none"` for normality, a diagnostic).
     description: str
     """
 
@@ -64,6 +72,8 @@ class Test:
     ordered_unit: str = "refuse"
     offset: bool = True
     result: str = "pairwise"
+    min_groups: int = 2
+    correction: str = "holm"
     description: str = ""
 
     __test__ = False  # not a pytest test class
@@ -71,6 +81,8 @@ class Test:
     def __post_init__(self):
         if self.ordered_unit not in ("refuse", "only"):
             raise ValueError(f"Unknown ordered_unit {self.ordered_unit!r}. Choose 'refuse' or 'only'.")
+        if self.result not in RESULTS:
+            raise ValueError(f"Unknown result {self.result!r}. Choose from {list(RESULTS)}.")
 
 
 TESTS: dict[str, Test] = {
@@ -167,6 +179,94 @@ TESTS: dict[str, Test] = {
                 "Bootstrap test of any pair estimator: the p-value and the interval come from the same "
                 "draws, so they always agree."
             ),
+        ),
+        Test(
+            "friedman",
+            ("compare",),
+            ("paired",),
+            _ORDINAL_PLUS,
+            False,
+            partial(engine.omnibus_paired, test="friedman"),
+            effect_sizes=("kendalls_w",),
+            offset=False,
+            result="omnibus",
+            min_groups=3,
+            description="Friedman test: do 3+ matched groups differ at all?",
+        ),
+        Test(
+            "rm_anova",
+            ("compare",),
+            ("paired",),
+            _INTERVAL_PLUS,
+            False,
+            partial(engine.omnibus_paired, test="rm_anova"),
+            effect_sizes=("partial_eta_squared",),
+            offset=False,
+            result="omnibus",
+            description="One-way repeated-measures ANOVA across matched groups.",
+        ),
+        Test(
+            "kruskal",
+            ("compare",),
+            ("independent",),
+            _ORDINAL_PLUS,
+            False,
+            partial(engine.omnibus_independent, test="kruskal"),
+            effect_sizes=("epsilon_squared",),
+            offset=False,
+            result="omnibus",
+            description="Kruskal-Wallis test: do independent groups differ at all?",
+        ),
+        Test(
+            "anova",
+            ("compare",),
+            ("independent",),
+            _INTERVAL_PLUS,
+            False,
+            partial(engine.omnibus_independent, test="anova"),
+            effect_sizes=("eta_squared",),
+            offset=False,
+            result="omnibus",
+            description="One-way ANOVA across independent groups.",
+        ),
+        Test(
+            "cluster_permutation",
+            ("compare_along",),
+            ("paired", "independent"),
+            _INTERVAL_PLUS,
+            False,
+            engine.cluster_permutation,
+            {"n_permutations": 1000, "cluster_alpha": 0.05, "seed": 0},
+            offset=False,
+            result="cluster",
+            description=(
+                "Cluster permutation test of two curves along an ordered dimension (sign flips when "
+                "paired, label shuffles when independent): family-wise error over the whole axis."
+            ),
+        ),
+        Test(
+            "shapiro",
+            ("distribution", "compare"),
+            ("paired", "independent", "any"),
+            _INTERVAL_PLUS,
+            False,
+            partial(engine.normality, test="shapiro"),
+            offset=False,
+            result="normality",
+            correction="none",
+            description="Shapiro-Wilk normality test (paired comparisons: of each pair's differences).",
+        ),
+        Test(
+            "normaltest",
+            ("distribution", "compare"),
+            ("paired", "independent", "any"),
+            _INTERVAL_PLUS,
+            False,
+            partial(engine.normality, test="normaltest"),
+            offset=False,
+            result="normality",
+            correction="none",
+            description="D'Agostino-Pearson normality test (paired comparisons: of each pair's differences).",
         ),
     ]
 }

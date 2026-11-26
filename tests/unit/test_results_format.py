@@ -192,3 +192,64 @@ def test_estimates_along_and_effective_sample_size():
     along = datasets.longitudinal(n_per_group=5).compare_along("weight", by="group", along="week")
     table = along.estimate("mean_diff").to_frame(pretty=True)
     assert list(table.columns) == ["Pair", "week", "Mean difference [95% CI]", "n"]
+
+
+# -- Omnibus, cluster, normality, describe -----------------------------------------------------
+
+
+def _eeg():
+    study = datasets.method_comparison(n_subjects=8)
+    return study.compare("error", by="method", subset={"sensors": "eeg"}, reduce={"source": "median"})
+
+
+def test_pretty_omnibus():
+    r = _eeg().test("rm_anova")
+    pretty = r.to_frame(pretty=True)
+    assert list(pretty.columns) == ["F", "df", "p", "n", "k", "Partial η²"]
+    row = r.table.iloc[0]
+    assert pretty.iloc[0]["df"] == f"{row['df1']:.0f}, {row['df2']:.0f}"
+    assert "Repeated-measures ANOVA across 3 groups of 'method'" in r.to_markdown()
+    kruskal = datasets.case_control(n_per_group=10).compare("score", by="group").test("kruskal")
+    assert list(kruskal.to_frame(pretty=True).columns) == ["H", "df", "p", "n", "k", "ε²"]
+
+
+def test_pretty_cluster():
+    study = datasets.simulation_benchmark(n_regions=10, n_runs=2, n_boot=2)
+    q = study.compare_along("accuracy", by="method", along="snr", reduce={"run": "mean"}, reference="wcset")
+    r = q.test("cluster_permutation", n_permutations=100)
+    pretty = r.to_frame(pretty=True)
+    assert list(pretty.columns[:4]) == ["Pair", "snr", "Mass", "p"] and pretty.columns[-1] == "n"
+    assert ("p (holm)" in pretty.columns) == (r.method["correction"]["size"] > 1)
+    assert f"wcset {M} a" in pretty["Pair"].tolist()
+    assert pretty.loc[pretty["Pair"] == f"wcset {M} a", "snr"].item() == "0\u201320"
+    text = r.to_markdown()
+    assert "Cluster permutation test along 'snr' (100 sign flips, seed 0" in text
+    assert "Mass: sum of the t values of the cluster." in text
+    pair = r.correct("holm", family="pair").to_markdown()
+    assert "across 2 pairs (smallest cluster p of each)" in pair
+
+
+def test_pretty_normality():
+    paired = _eeg().test("shapiro")
+    pretty = paired.to_frame(pretty=True)
+    assert list(pretty.columns) == ["Differences", "W", "p", "n"]
+    assert "Shapiro-Wilk test of each pair's differences" in paired.to_markdown()
+    groups = datasets.case_control(n_per_group=10).distribution("score", by="group").test("shapiro")
+    assert list(groups.to_frame(pretty=True).columns) == ["group", "W", "p", "n"]
+    assert "per group" in groups.to_markdown()
+    assert "p (holm)" in groups.correct("holm").to_frame(pretty=True).columns
+
+
+def test_pretty_describe():
+    d = datasets.case_control(n_per_group=10).compare("score", by="group").describe()
+    pretty = d.to_frame(pretty=True)
+    assert list(pretty.columns) == ["group", "n", "Mean (SD)", "Median [IQR]", "Range"]
+    row = d.table.iloc[0]
+    assert pretty.iloc[0]["Mean (SD)"] == f"{format_number(row['mean'])} ({format_number(row['sd'])})"
+    assert pretty.iloc[0]["Median [IQR]"] == format_estimate(row["median"], row["q1"], row["q3"])
+    assert d.to_markdown().endswith(f"SD with n {M} 1; quartiles by linear interpolation.")
+
+
+def test_omnibus_estimates_have_no_group_column():
+    e = _eeg().estimate("kendalls_w", ci=None)
+    assert list(e.to_frame(pretty=True).columns) == ["Kendall's W", "n"]

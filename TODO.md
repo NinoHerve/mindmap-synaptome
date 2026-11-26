@@ -70,7 +70,7 @@ Folded into `PLAN.md` on 2026-11-26: each item below names the step that carries
 
 ### P2: secondary analyses and figures
 
-- [ ] *(PLAN 10, 12b, 14)* **`compare_along` + `cluster_permutation` (paired) + `along` view:** RDM / lnMAG per depth bin
+- [ ] *(PLAN 10, 12b done; 14 for the view)* **`compare_along` + `cluster_permutation` (paired) + `along` view:** RDM / lnMAG per depth bin
   (distance of the source to the inner skull), curves per comparison, the bins where mindmap
   differs from the baseline marked.
 - [ ] *(PLAN 14)* **`scatter` with an identity line** (`identity=True`), e.g. skull thickness of each method vs

@@ -51,6 +51,7 @@ def estimator_fits(est: Estimator, key: str, design: Design) -> bool:
     """Whether `est` suits the design: `key` is `"any"`, `"paired"` or `"independent"`."""
     return (
         (est.family == "group" or key in est.designs)
+        and (est.family != "omnibus" or len(design.groups) >= est.min_groups)
         and design.scale in est.scales_for(key)
         and (est.binary is None or est.binary == design.binary)
     )

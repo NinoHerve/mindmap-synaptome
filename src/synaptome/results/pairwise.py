@@ -5,29 +5,21 @@ corrected p values (DESIGN.md 6, 8, 9).
 
 from __future__ import annotations
 
-import datetime as dt
-import time
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import Any, ClassVar
 
-import numpy as np
 import pandas as pd
 
 from ..estimates import get as get_estimator
-from ..hypotheses import compute_test
-from ..hypotheses.run import correction_columns
-from .base import Result, software_versions
 from .estimate import _flip
+from .tested import RowsResult
 
-if TYPE_CHECKING:
-    from ..questions import Question
-
-__all__ = ["PairwiseResult", "run_test"]
+__all__ = ["PairwiseResult"]
 
 _DROPPED = ("statistic", "bias", "se", "bias_se_ratio", "z0")
 _OPPOSITE = {"greater": "less", "less": "greater", "two-sided": "two-sided"}
 
 
-class PairwiseResult(Result):
+class PairwiseResult(RowsResult):
     """
     The answer of `q.test(...)`: one row per pair (`a`, `b`: the test is of `a - b` against `offset`), with
     `statistic` (and `df`, `n_eff` where they apply), `p`, `p_corrected`, `significant`, the counts
@@ -37,47 +29,6 @@ class PairwiseResult(Result):
     """
 
     kind: ClassVar[str] = "pairwise"
-
-    @property
-    def test(self) -> str:
-        return self._method["test"]
-
-    @property
-    def alpha(self) -> float:
-        return self._method["correction"]["alpha"]
-
-    # -- correction ---------------------------------------------------------------------------
-
-    def correct(self, method: str = "holm", alpha: float | None = None) -> PairwiseResult:
-        """
-        Corrects the p values of this result's pairs as one family, giving a new result (this one is left
-        unchanged). To correct several results together, use `synaptome.correct([...])`.
-
-        Parameters
-        ----------
-        method: str, optional
-            `"holm"` (default), `"bonferroni"`, `"fdr_bh"`, `"fdr_by"` or `"none"`.
-
-        alpha: float, optional
-            Threshold of `significant`; default: this result's.
-
-        Returns
-        -------
-        PairwiseResult
-        """
-        alpha = self.alpha if alpha is None else alpha
-        (corrected, significant), family = correction_columns(
-            self._table["p"].to_numpy(dtype=float), method, alpha
-        )
-        return self._with_correction(corrected, significant, family)
-
-    def _with_correction(
-        self, corrected: np.ndarray, significant: np.ndarray, family: dict
-    ) -> PairwiseResult:
-        table = self._table.copy()
-        table["p_corrected"] = corrected
-        table["significant"] = significant
-        return self._replace(table, {**self._method, "correction": family})
 
     # -- views --------------------------------------------------------------------------------
 
@@ -206,20 +157,3 @@ class PairwiseResult(Result):
         from .format import pairwise_notes
 
         return pairwise_notes(self, vs)
-
-
-def run_test(question: Question, name: str, **kwargs: Any) -> PairwiseResult:
-    """Runs a test on `question` (see `Question.test`) and wraps it as a `PairwiseResult`."""
-    start = time.perf_counter()
-    table, method, extras = compute_test(question, name, **kwargs)
-    return PairwiseResult(
-        question.to_dict(),
-        method,
-        table,
-        question.data_key,
-        dt.datetime.now(dt.timezone.utc),
-        software_versions(),
-        time.perf_counter() - start,
-        question=question,
-        extras=extras,
-    )
