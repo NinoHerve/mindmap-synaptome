@@ -88,6 +88,7 @@ def study(tmp_path):
 def assert_same_study(a: syn.Study, b: syn.Study, variables=None):
     assert a.info.to_dict() == b.info.to_dict()
     assert a.protocol.to_dict() == b.protocol.to_dict()
+    assert a.protocol.registrations().equals(b.protocol.registrations())
     assert a.units.levels_to_list() == b.units.levels_to_list()
     for level in a.units.levels:
         pd.testing.assert_frame_equal(a.units.ids(level.name), b.units.ids(level.name))
@@ -96,6 +97,7 @@ def assert_same_study(a: syn.Study, b: syn.Study, variables=None):
     for n in names:
         pd.testing.assert_frame_equal(a.to_df(n), b.to_df(n))
         assert a.added_at(n) == b.added_at(n)
+        assert a.first_added_at(n) == b.first_added_at(n)
     assert [a.attachments[n].to_dict() for n in a.attachments] == [
         b.attachments[n].to_dict() for n in b.attachments
     ]
@@ -351,3 +353,66 @@ def test_dimension_scales_round_trip(tmp_path):
     s.add("amp", pd.DataFrame({"subject": ["a", "a"], "channel": [1, 2], "time": [0, 0], "amp": [1.0, 2.0]}))
     loaded = syn.load(s.save(tmp_path / "scales.syn"))
     assert [d.scale for d in loaded.variables["amp"].dims] == ["nominal", None]
+
+
+# -- Pre-specified questions (format 2) ---------------------------------------------------------
+
+
+@pytest.fixture
+def registered():
+    study = syn.datasets.crossover(n_subjects=8)
+    study.protocol.add_question(study.compare("score", by="condition", title="Score / condition"), "primary")
+    q = study.compare("heart_rate", by="condition", title="heart rate")
+    study.protocol.add_question(q, "secondary")
+    study.protocol.add_question(q, replace=True, reason="same, re-registered")
+    return study
+
+
+@pytest.mark.parametrize("name", ["study_folder", "study.syn"])
+def test_questions_survive_save_and_load(registered, tmp_path, name):
+    loaded = syn.load(registered.save(tmp_path / name))
+    assert_same_study(registered, loaded)
+    assert list(loaded.protocol.questions) == ["Score / condition", "heart rate"]
+    for title in loaded.protocol.questions:
+        before, after = registered.protocol.questions[title], loaded.protocol.questions[title]
+        assert after.to_dict() == before.to_dict()
+        assert after.data_key == before.data_key
+        assert loaded.protocol.registration(title) == registered.protocol.registration(title)
+    assert loaded.protocol.amendments == registered.protocol.amendments
+    assert loaded.protocol.amendments[0]["reason"] == "same, re-registered"
+
+
+def test_question_files_and_peek(registered, tmp_path):
+    path = registered.save(tmp_path / "s.syn")
+    with zipfile.ZipFile(path) as zf:
+        names = zf.namelist()
+        entry = json.loads(zf.read("questions/Score_condition.json"))
+    assert "questions/heart_rate.json" in names
+    assert entry["title"] == "Score / condition" and entry["status"] == "primary"
+    assert syn.peek(path)["questions"] == {"Score / condition": "primary", "heart rate": "secondary"}
+    assert json.loads(zipfile.ZipFile(path).read("manifest.json"))["format_version"] == FORMAT_VERSION == 2
+
+
+def test_partial_load_keeps_every_registration(registered, tmp_path):
+    loaded = syn.load(registered.save(tmp_path / "s.syn"), variables=["score"])
+    assert list(loaded.protocol.questions) == ["Score / condition", "heart rate"]
+    assert loaded.protocol.questions["Score / condition"].outcome == "score"
+    with pytest.raises(KeyError, match="'heart rate' can't be rebuilt on this study: Unknown variable"):
+        loaded.protocol.questions["heart rate"]
+
+
+def test_format_1_files_still_load(registered, tmp_path):
+    folder = registered.save(tmp_path / "old")
+    manifest = json.loads((folder / "manifest.json").read_text())
+    manifest["format_version"] = 1
+    manifest.pop("questions")
+    (folder / "manifest.json").write_text(json.dumps(manifest))
+    meta = json.loads((folder / "study.json").read_text())
+    meta.pop("first_added_at")
+    meta["protocol"].pop("amendments")
+    (folder / "study.json").write_text(json.dumps(meta))
+    loaded = syn.load(folder)
+    assert len(loaded.protocol.questions) == 0 and loaded.protocol.amendments == []
+    assert loaded.first_added_at("score") is None  # not recorded: unknown, never "now"
+    assert loaded.added_at("score") == registered.added_at("score")
+    assert "questions" in syn.peek(folder) and syn.peek(folder)["questions"] == {}

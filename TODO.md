@@ -81,7 +81,7 @@ Folded into `PLAN.md` on 2026-11-26: each item below names the step that carries
 
 ### P3: pre-specified questions
 
-- [ ] *(PLAN 13)* **Step 13: `protocol.add_question` and storage in `.syn`, with the timing report.** The
+- [x] *(PLAN 13)* **Step 13: `protocol.add_question` and storage in `.syn`, with the timing report.** The
   manuscript's analysis was fixed on 2026-11-26, before the forward metrics were computed for all
   subjects. If the questions can be stored before the data are added, every result would show
   "before data". This is only useful if it lands before the manuscript's metrics run. Otherwise the

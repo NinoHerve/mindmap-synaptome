@@ -67,6 +67,18 @@ class Study:
     def title(self) -> str:
         return self.info.title
 
+    @property
+    def protocol(self) -> Protocol:
+        """The plan, including the pre-specified questions (`protocol.add_question`)."""
+        return self._protocol
+
+    @protocol.setter
+    def protocol(self, protocol: Protocol) -> None:
+        if not isinstance(protocol, Protocol):
+            raise TypeError(f"`protocol` must be a Protocol, got {type(protocol).__name__}.")
+        protocol._study = self  # its questions are rebuilt on this study
+        self._protocol = protocol
+
     # ------------------------------------------------------------------
     # Adding data.
     # ------------------------------------------------------------------
@@ -362,6 +374,14 @@ class Study:
         """When values of `name` were last added (UTC), or None."""
         self.variables[name]
         return self._values.added_at.get(name)
+
+    def first_added_at(self, name: str):
+        """
+        When the first values of `name` were added (UTC), or None (no values, or a file saved before this
+        was recorded). Results compare it with the time their question was registered in the protocol.
+        """
+        self.variables[name]
+        return self._values.first_added_at.get(name)
 
     def to_df(
         self,
@@ -948,5 +968,15 @@ def concat(studies: Sequence[Study], title: str | None = None) -> Study:
                     )
             else:
                 out.variables.add(var)
+            had = name in out._values.first_added_at or out._values.n_values(name) > 0
+            first = out._values.first_added_at.get(name)
+            theirs = other._values.first_added_at.get(name)
             out.add(name, other.to_df(name), create_units=False)
+            # The combined variable's data began with the earliest part; an unknown part leaves it unknown.
+            known = [t for t in (first, theirs) if t is not None]
+            unknown = (had and first is None) or (theirs is None and other._values.n_values(name) > 0)
+            if unknown or not known:
+                out._values.first_added_at.pop(name, None)
+            else:
+                out._values.first_added_at[name] = min(known)
     return out

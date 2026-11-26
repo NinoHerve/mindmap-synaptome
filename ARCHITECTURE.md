@@ -64,17 +64,17 @@ calls it; `estimates/` and `hypotheses/` call it on a question's data.
 | Reducers | `src/synaptome/study/reduce.py` | `parse_reduce`, `reduce_dim`, `reduce_level`: named reductions (`mean` … `slope`, `auc`, `("at", c)`) on long tables | — |
 | Unit hierarchy | `src/synaptome/study/units.py` | Levels as a DAG (nesting and crossing), shorthand parser (`"a > b"`, `"t < s * x"`), unit id tables, internal unit keys, path resolution between levels | — |
 | Variable dictionary | `src/synaptome/study/variables.py` | `Dim` (with `kind` for replicate axes), `Variable` (with `replicates_of`), `VariableDictionary`: definitions, inference from first values, strict validation, replicate links | `units` (level names) |
-| Value store | `src/synaptome/study/values.py` | One long table per variable (`_uid`, dimension columns, `value`); `InferenceNotice` | — |
-| Identity & plan | `src/synaptome/study/info.py`, `protocol.py` | `StudyInfo`/`Person`, `Protocol`/`Arm` dataclasses with `to_dict`/`from_dict` | — |
+| Value store | `src/synaptome/study/values.py` | One long table per variable (`_uid`, dimension columns, `value`); `added_at` / `first_added_at`; `InferenceNotice` | — |
+| Identity & plan | `src/synaptome/study/info.py`, `protocol.py` | `StudyInfo`/`Person`, `Protocol`/`Arm` dataclasses with `to_dict`/`from_dict`; the protocol's pre-specified questions (`Registration`: spec, status, `registered_at`), `add_question` / `remove_question` with the amendment log, `questions` rebuilt on the bound study, `match` | `study.question` (lazy) |
 | Attachments | `src/synaptome/study/attachments.py` | Embedded files or path references, both with SHA-256 checksums | — |
-| Storage | `src/synaptome/io/syn.py` | `.syn` writer/reader, `peek`, partial `load(variables=...)` | `study/*` |
+| Storage | `src/synaptome/io/syn.py` | `.syn` writer/reader (format 2: `questions/`, first-added times; reads format 1), `peek`, partial `load(variables=...)` | `study/*` |
 | Atomic writes | `src/synaptome/io/_atomic.py` | `atomic_replace`: write elsewhere, then swap in | — |
 | Engine | `src/synaptome/engine/` | Hypothesis tests, estimators and effect sizes, analytic and bootstrap intervals, p-value correction, effective sample size, cluster permutation | NumPy/SciPy only |
 | Toy studies | `src/synaptome/datasets/toy.py` | Eight seeded generators (`case_control`, `crossover`, `longitudinal`, `simulation_benchmark`, `timepoint_pairing`, `repeated_trials`, `crossed`, `method_comparison`), each returning a fully defined `Study`; planted effects (real and null) in `study.info.extra["planted"]` | `study` (public API only) |
 | Questions | `src/synaptome/questions/` | `Question` base (`base.py`: roles, validation, `to_dict`/`from_dict`, memoized `design` / `data` / `data_key`, `pair_data`); kinds `Compare`, `CompareAlong`, `Distribution`; `resolve.py` (subset → reduce → paired/independent → analysis table, guard rails); `design.py` (`Design`); `fingerprint.py` (`data_key`) | `study` (public API: `to_df`, `units`, reducers) |
 | Estimates | `src/synaptome/estimates/` | `registry.py`: one `Estimator` per estimator (family `group` / `pair` / `omnibus`, designs, scales per design, `min_groups`, binary, engine function, analytic interval, bounded, `flip`); `requirements.py`: checks shared with tests (scale wording, fitting estimators, serial-correlation summary, `assume_independent`); `run.py`: `compute_estimate` checks the estimator against `q.design` (guard rails naming alternatives) and computes rows with analytic / bootstrap / upstream-replicate intervals (optionally returning the draws); `group_samples` builds one sample per group for omnibus statistics | `engine`, `questions` |
 | Tests | `src/synaptome/hypotheses/` | `registry.py`: one `Test` per test (answers, designs, scales, binary, engine call, params, default effect sizes, ordered-unit rule, `offset`, `result` kind, `min_groups`, default correction); `run.py`: `compute_test` checks the test against `q.design` and dispatches on its result kind: per pair on `q.pair_data` (pairwise), once on all groups (omnibus), per pair on curves (cluster), per group or per pair of differences (normality); effect sizes through `compute_estimate`; `correction_columns`, `cluster_correction` | `engine`, `estimates`, `questions` |
-| Results | `src/synaptome/results/` | `base.py`: `Result` (question spec, method, table, extra tables, `data_key`, times, versions), `to_frame` / `to_markdown`, `.synr` save, `load_result`; `estimate.py`: `EstimateResult` with `vs()`, `run_estimate`; `tested.py`: `TestResult`, `RowsResult` (`correct` of one p per row); `pairwise.py`: `PairwiseResult` (`vs`, `differences`, `draws`); `omnibus.py`, `normality.py`; `cluster.py`: `ClusterResult` (`correct(family=)`, `verdict`, `curve`, `null`, `vs`); `describe.py`: `DescribeResult`, `run_describe`; `run.py`: `run_test` (result type from the registry); `correct.py`: `syn.correct` (one family across results); `format.py`: APA p values, estimate cells, Markdown tables and notes for every type | `estimates`, `hypotheses`, `io/_atomic` |
+| Results | `src/synaptome/results/` | `base.py`: `Result` (question spec, method, table, extra tables, `data_key`, times, versions), `to_frame` / `to_markdown`, `.synr` save, `load_result`; `estimate.py`: `EstimateResult` with `vs()`, `run_estimate`; `tested.py`: `TestResult`, `RowsResult` (`correct` of one p per row); `pairwise.py`: `PairwiseResult` (`vs`, `differences`, `draws`); `omnibus.py`, `normality.py`; `cluster.py`: `ClusterResult` (`correct(family=)`, `verdict`, `curve`, `null`, `vs`); `describe.py`: `DescribeResult`, `run_describe`; `run.py`: `run_test` (result type from the registry); `correct.py`: `syn.correct` (one family across results); `format.py`: APA p values, estimate cells, Markdown tables and notes for every type; `timing.py`: `timing(question)` (registration vs first data) stamped on every result | `estimates`, `hypotheses`, `io/_atomic` |
 | Helpers | `src/synaptome/_utils.py` | JSON-safe conversion, filter freezing/serialization, `match_values` (subset/select matching) | — |
 
 ### Engine files
@@ -177,6 +177,18 @@ larger. Placeholder packages for the later layers (`hypotheses/`, `plot/`, and t
    `result.correct(...)` and `syn.correct([...])` (one family across results) return new results;
    `to_markdown()` / `to_frame(pretty=True)` format it through `results/format.py`.
 
+### Pre-specifying a question
+
+1. **`study.protocol.add_question(q, status="primary")`** (`study/protocol.py`) stores `q.to_dict()` with its
+   status and the current time (`Registration`). Only names are checked, so it works before any value.
+2. **`study.save`** writes each registration to `questions/<safe title>.json`, the amendment log and the
+   first / last added times to `study.json` (`io/syn.py`); `load` restores them, `peek` lists them.
+3. **`study.protocol.questions[title]`** rebuilds the question with `study.question(spec)` on the current data
+   (the protocol is bound to its study by the `Study.protocol` setter).
+4. Every result is stamped by **`results/timing.timing(question)`**: `protocol.match` (same title and analysis)
+   gives the registration; the variables read are the resolved definitions; "before data" when the
+   registration precedes the earliest `first_added_at` among them.
+
 ## 4. Data model
 
 ```mermaid
@@ -250,6 +262,9 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
   `hypotheses/run.py`.
 - **Change how p values are corrected or pooled** → `engine/correction.py` (methods),
   `PairwiseResult.correct` (one result), `results/correct.py` (across results).
+- **Change pre-specified questions or amendments** → `Protocol.add_question` / `remove_question` / `match`
+  in `study/protocol.py`; their storage in `_write_tree` / `load` (`io/syn.py`); the timing rule in
+  `results/timing.py` (and `timing_note` in `results/format.py`).
 - **Change formatted tables** → `results/format.py` (`format_p`, `format_number`, `pretty_pairwise`,
   `pretty_estimate`, the notes); `Result.to_frame` / `to_markdown` in `results/base.py`.
 - **Change what a result stores or how `.synr` is written** → `results/base.py` (`to_dict`, `save`,
@@ -300,6 +315,8 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
   so the user states it.
 - **Omnibus and pairwise tests are separate calls.** Nothing runs behind the user's back after a significant
   omnibus test; normality tests are diagnostics, uncorrected by default.
+- **Timing is recorded by synaptome, not declared.** "Before data" compares the protocol's own registration
+  time with the first time each variable read got values; amendments are logged and re-timed.
 - **Corrections make new results.** `result.correct` and `syn.correct([...])` (one family pooled across
   results, e.g. per sensor type) never change a result in place; the family is recorded in
   `method["correction"]`.
@@ -341,6 +358,8 @@ group, age and sex are not a separate concept. `add_units` stores them as scalar
   with `syn.correct`).
 - **Omnibus test**: one test of all the groups at once ("do they differ at all?"). **Cluster**: neighbouring
   coordinates whose t passes the cluster-forming threshold; its **mass** is the sum of their t.
+- **Registration / amendment**: a question pre-specified in the protocol, with the time synaptome recorded;
+  a logged replacement or removal of one. **Timing**: before data / after data / not pre-specified / unknown.
 - **`assume_independent`**: the recorded statement that positions along an ordered unit are independent.
 - **Dimension scale**: `Dim.scale`; numeric coordinates are interval by default, others nominal.
 - **Toy study / planted effect**: a generated study from `synaptome.datasets`, and a true difference (or a

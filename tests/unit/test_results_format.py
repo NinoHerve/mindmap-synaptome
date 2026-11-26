@@ -97,7 +97,7 @@ def test_raw_frames(welch):
 
 def test_notes(welch):
     text = welch.to_markdown()
-    assert text.endswith("*Note.* Welch's t-test, two-sided.")
+    assert text.endswith("*Note.* Welch's t-test, two-sided. Not pre-specified.")
     one_sided = welch.question.test("welch", alternative="greater", offset=2.5).to_markdown()
     assert f"Welch's t-test, one-sided (H1: a {M} b > 2.5)." in one_sided
 
@@ -168,7 +168,7 @@ def test_pretty_group_estimates():
     assert pretty.iloc[0]["Median [95% CI]"] == format_estimate(
         row["estimate"], row["ci_low"], row["ci_high"]
     )
-    assert e.to_markdown().endswith("*Note.* Analytic intervals.")
+    assert e.to_markdown().endswith("*Note.* Analytic intervals. Not pre-specified.")
 
 
 def test_pretty_pair_estimates_and_vs():
@@ -247,7 +247,7 @@ def test_pretty_describe():
     row = d.table.iloc[0]
     assert pretty.iloc[0]["Mean (SD)"] == f"{format_number(row['mean'])} ({format_number(row['sd'])})"
     assert pretty.iloc[0]["Median [IQR]"] == format_estimate(row["median"], row["q1"], row["q3"])
-    assert d.to_markdown().endswith(f"SD with n {M} 1; quartiles by linear interpolation.")
+    assert d.to_markdown().endswith(f"SD with n {M} 1; quartiles by linear interpolation. Not pre-specified.")
 
 
 def test_omnibus_estimates_have_no_group_column():

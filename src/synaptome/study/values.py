@@ -39,11 +39,12 @@ def notify_inferred(message: str, variables: tuple[str, ...]) -> None:
 
 
 class ValueStore:
-    """Per-variable long tables, plus when each variable last received values."""
+    """Per-variable long tables, plus when each variable first and last received values."""
 
     def __init__(self) -> None:
         self._frames: dict[str, pd.DataFrame] = {}
         self.added_at: dict[str, dt.datetime] = {}
+        self.first_added_at: dict[str, dt.datetime] = {}
 
     def __contains__(self, name: object) -> bool:
         return name in self._frames
@@ -83,22 +84,27 @@ class ValueStore:
                 existing = existing[~overlap.to_numpy()]
             frame = pd.concat([existing, frame], ignore_index=True)
         self._frames[name] = frame.reset_index(drop=True)
-        self.added_at[name] = dt.datetime.now(dt.timezone.utc)
+        now = dt.datetime.now(dt.timezone.utc)
+        self.added_at[name] = now
+        self.first_added_at.setdefault(name, now)
         return len(frame)
 
     def replace(self, name: str, frame: pd.DataFrame) -> None:
-        """Replaces the whole table (used by select / drop / rename); keeps `added_at`."""
+        """Replaces the whole table (used by select / drop / rename); keeps `added_at` / `first_added_at`."""
         self._frames[name] = frame.reset_index(drop=True)
 
     def remove(self, name: str) -> None:
         self._frames.pop(name, None)
         self.added_at.pop(name, None)
+        self.first_added_at.pop(name, None)
 
     def rename(self, old: str, new: str) -> None:
         if old in self._frames:
             self._frames[new] = self._frames.pop(old)
         if old in self.added_at:
             self.added_at[new] = self.added_at.pop(old)
+        if old in self.first_added_at:
+            self.first_added_at[new] = self.first_added_at.pop(old)
 
     def remap_units(self, name: str, remap: np.ndarray) -> None:
         """Applies new unit indices (from `UnitHierarchy.keep_units`); rows of removed units are dropped."""

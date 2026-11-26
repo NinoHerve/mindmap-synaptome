@@ -133,6 +133,8 @@ def run_estimate(
         replicates=replicates,
         assume_independent=assume_independent,
     )
+    from .timing import timing
+
     return EstimateResult(
         question.to_dict(),
         method,
@@ -142,4 +144,5 @@ def run_estimate(
         software_versions(),
         time.perf_counter() - start,
         question=question,
+        timing=timing(question),
     )

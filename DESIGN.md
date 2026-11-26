@@ -81,7 +81,14 @@ Study
 
 `Protocol`: all optional, mostly descriptive — `arms`, `assignment`, `inclusion`, `exclusion`, `schedule`
 (descriptive only, never used to address data), `planned_n`, and **`questions`**: pre-specified questions
-(§5) with `status="primary" | "secondary"`, which can be written before any data exists.
+(§5) with `status="primary" | "secondary" | "exploratory"`, which can be written before any data exists.
+
+`protocol.add_question(q, status=None)` registers a question under its title (unique) and records the time
+itself: it can't be set, so it can vouch for when the question was fixed. `protocol.questions[title]`
+rebuilds it on the study's current data. Amendments are allowed and logged: `add_question(q,
+replace=True, reason=...)` and `remove_question(title, reason=...)` keep the old version, its time and the
+reason in `protocol.amendments`; a replaced question gets a new registration time. Results compare the
+registration time with the data's arrival (`timing`, §9).
 
 ### 4.2 Units and hierarchy
 - A **level** has a name and zero, one or several parent levels. One parent gives nesting
@@ -123,8 +130,9 @@ an `InferenceNotice`). Scale and dtype are later read by questions to check whic
 ### 4.4 Values
 - Address: `(unit id at the variable's level, coordinate along each dimension)`; at most one value each.
 - Units may have different coordinates (no forced padding). Missing values are explicit.
-- Replacing a value raises unless `overwrite=True`. The time each variable was last added is recorded
-  (`added_at`), for the before/after-data report (§9).
+- Replacing a value raises unless `overwrite=True`. The times each variable first and last received values
+  are recorded (`first_added_at`, `added_at`); the first one is what the before/after-data report reads
+  (§9), so values added in several batches don't hide that the first ones came before a question.
 
 ### 4.5 Where factors live — the key modelling rule
 
@@ -165,7 +173,7 @@ q = study.compare(
 | `reduce` | named reductions of dimensions or unit levels not used by the question: `mean`, `median`, `sum`, `count`, `slope`, `auc`, `first`, `last`, and `("at", coordinate)`; unit levels take only `mean`, `median`, `sum`, `count` |
 | `unit` | what the independent observations are: a level (default: the outcome's level, after `reduce`), or an ordered dimension to pair on its coordinates (e.g. timepoints of one recording) |
 | `status` | `primary`, `secondary`, `exploratory` (default); meaningful in the protocol |
-| `specified_at` | when the question was created |
+| `specified_at` | when the question was created (descriptive; settable, so timing uses the protocol's registration time instead) |
 
 ### 5.2 Kinds
 
@@ -220,7 +228,8 @@ declaration, which synaptome never checks).
 
 ### 5.5 Serialization
 Questions have no file of their own. They serialize (`to_dict` / `from_dict`) only to be **recorded**: inside
-every result, and in the protocol when pre-specified. `study.question(spec)` rebuilds one on a study.
+every result, and in the protocol when pre-specified (`questions/<title>.json` in `.syn`). `study.question(spec)`
+rebuilds one on a study.
 
 ## 6. Tests (`hypotheses/`)
 
@@ -366,7 +375,7 @@ A result is a plain value: the study never holds it.
 | `correction`, `alpha` | applied correction |
 | `data_key` | the question's data fingerprint at computation time |
 | `computed_at`, `versions`, `elapsed` | timestamps, software versions, compute time (s) |
-| `timing` | `"before data"` / `"after data"`: the question's `specified_at` vs the `added_at` of what it read |
+| `timing` | `"before data"` (registered in the protocol before the first value of every variable it reads), `"after data"`, `"not pre-specified"` (not registered, or registered with another analysis), `"unknown"` (a first-added time is missing); with the times compared and the variables read |
 
 Behaviour:
 - `result.correct(...)` → a new result (§8).
@@ -415,12 +424,14 @@ trial.syn
 ├── study.json                 info, protocol (without questions), hierarchy, variable dictionary
 ├── units/<level>.parquet      ids + parent ids
 ├── values/<variable>.parquet  long table: <level id>, <dim coords...>, value
-├── questions/<title>.json     pre-specified questions of the protocol
+├── questions/<title>.json     pre-specified questions of the protocol (title, status, registered_at, spec)
 └── attachments/...
 ```
 
 Every Parquet file carries its variable definition in its metadata, so a file copied out of the study still
-says what it contains. Results are never stored in a study.
+says what it contains. Results are never stored in a study. `study.json` also holds the amendment log and
+the first / last times values were added. Format 2 (step 13) added `questions/` and the first-added
+times; format 1 files load with no questions and unknown first-added times.
 
 ## 12. API at three levels of effort
 
@@ -443,7 +454,7 @@ q = study.compare("weight", by="group", reduce={"time": "slope"},
 study.protocol.add_question(q, status="primary")
 study.save("trial.syn")
 ...
-r = study.protocol.questions["Slope by group"].test("ttest")   # timing: "before data"
+r = study.protocol.questions["Slope by group"].test("ttest")   # r.timing: "before data"
 study.plot.comparison(r, annotate=("stars", "effect"))
 ```
 
@@ -560,6 +571,18 @@ study.plot.comparison(r, annotate=("stars", "effect"))
   (question spec, method, `data_key`, times, versions), `table.parquet`. Loading without a study keeps the
   question as its spec; `study.verify(result)` rebuilds it on the study and compares `data_key`.
 - *(2026-11-26)* Step 11 records compute time as `elapsed`; `timing` (before / after data) is step 13.
+- *(2026-11-26)* Step 13: "before data" compares the protocol's **registration time** (recorded by
+  `add_question`, not settable) with the **first** time each variable read received values (a new
+  `first_added_at`). A question's `specified_at` is settable, so it vouches for nothing; `added_at` (the last
+  add) would hide early batches.
+- *(2026-11-26)* Pre-specified questions can be amended (replaced or removed) with a required reason; every
+  amendment is logged with the old spec and time, and a replacement is re-timed.
+- *(2026-11-26)* A result matches its registration by title and analysis: `description`, `status` and
+  `specified_at` are ignored, any role / subset / reduce / unit change makes it "not pre-specified".
+  Timing is computed when a result is made and stored with it; it is also printed under formatted tables.
+- *(2026-11-26)* `.syn` format 2; `.synr` stays at 1 (`timing` is an optional key, None for older files).
+  `Study.protocol` is a property that binds the protocol to its study, so `protocol.questions` can rebuild
+  questions; a protocol not attached to a study stores registrations only.
 - *(2026-11-26)* Step 12 is split: 12a = two-group tests, `PairwiseResult`, corrections within and across
   results, formatted tables (the manuscript's P0); 12b = omnibus tests and effect sizes, cluster
   permutation, normality, describe.

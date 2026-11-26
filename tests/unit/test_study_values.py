@@ -157,8 +157,25 @@ def test_failed_add_leaves_study_unchanged():
 def test_added_at_and_n_values(study):
     assert study.n_values("weight") == 12
     first = study.added_at("weight")
+    assert study.first_added_at("weight") == first
     study.add("weight", weights(("s1",), (12,)))
-    assert study.added_at("weight") >= first
+    assert study.added_at("weight") > first
+    assert study.first_added_at("weight") == first  # the first values don't move
+
+
+def test_first_added_at_through_overwrite_rename_and_removal(study):
+    first = study.first_added_at("weight")
+    study.add("weight", weights(("s1",), (0,)), overwrite=True)
+    assert study.first_added_at("weight") == first
+    study = study.rename(variables={"weight": "mass"})
+    assert study.first_added_at("mass") == first
+    copy = study.copy()
+    assert copy.first_added_at("mass") == first
+    assert study.select(variables="mass").first_added_at("mass") == first
+    study.variables.define("later", level="subject")
+    assert study.first_added_at("later") is None
+    study.variables.remove("mass")
+    assert "mass" not in study._values.first_added_at
 
 
 # -- add: arrays for one unit ------------------------------------------------------------------------

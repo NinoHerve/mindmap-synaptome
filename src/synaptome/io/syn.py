@@ -5,12 +5,17 @@ A study is saved as a folder, or as the same tree in a single zip file when
 the path ends with `.syn`:
 
 ```
-manifest.json               format, versions, contents (levels, variables, attachments)
-study.json                  info, protocol, levels, data dictionary, when values were added
+manifest.json               format, versions, contents (levels, variables, questions, attachments)
+study.json                  info, protocol (with its amendment log), levels, data dictionary, when
+                            values were first and last added
 units/<level>.parquet       one row per unit: its id and its ancestors' ids
 values/<variable>.parquet   one row per value: unit ids, dimension coordinates, the value
+questions/<title>.json      pre-specified questions of the protocol (title, status, time, spec)
 attachments/<name>/<file>   embedded attachments
 ```
+
+Format 2 added `questions/` and the first-added times; format 1 files still load (no questions, and no
+first-added times, so results read from them have an "unknown" timing).
 
 Every Parquet file can be read without synaptome (pandas, polars, R `arrow`,
 MATLAB, DuckDB) and carries its own definition in its key-value metadata.
@@ -23,6 +28,7 @@ import hashlib
 import io
 import json
 import platform
+import re
 import shutil
 import tempfile
 import uuid
@@ -44,7 +50,7 @@ if TYPE_CHECKING:
 __all__ = ["FORMAT_VERSION", "load", "peek", "save"]
 
 FORMAT = "synaptome"
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 _META_KEY = b"synaptome"
 ZIP_SUFFIX = ".syn"
 
@@ -140,7 +146,19 @@ def _write_tree(study: Study, root: Path) -> None:
             entry["file"] = rel
         attachments[name] = entry
 
+    questions = {}
+    registrations = study.protocol._registrations
+    if registrations:
+        (root / "questions").mkdir()
+    for title, registration in registrations.items():
+        rel = files.claim("questions", _safe_stem(title), ".json")
+        _write_json(root / rel, registration.to_dict())
+        questions[title] = {"file": rel, "status": registration.status, "kind": registration.spec.get("kind")}
+
     added_at = {n: t.isoformat() for n, t in study._values.added_at.items() if n in study.variables}
+    first_added_at = {
+        n: t.isoformat() for n, t in study._values.first_added_at.items() if n in study.variables
+    }
     _write_json(
         root / "study.json",
         {
@@ -149,6 +167,7 @@ def _write_tree(study: Study, root: Path) -> None:
             "levels": study.units.levels_to_list(),
             "variables": study.variables.to_list(),
             "added_at": added_at,
+            "first_added_at": first_added_at,
         },
     )
     _write_json(
@@ -162,9 +181,15 @@ def _write_tree(study: Study, root: Path) -> None:
             "title": study.info.title,
             "levels": levels,
             "variables": variables,
+            "questions": questions,
             "attachments": attachments,
         },
     )
+
+
+def _safe_stem(name: str) -> str:
+    """A file name for a free-text title (`"Slope / group"` -> `"Slope_group"`)."""
+    return re.sub(r"[^\w.-]+", "_", name).strip("._") or "question"
 
 
 class _FileNames:
@@ -295,7 +320,8 @@ def peek(path: str | Path) -> dict:
     -------
     dict
         `title`, `created_at`, `synaptome_version`, `software`, `levels` (`{name: n_units}`), `variables`
-        (`{name: {level, dims, dtype, n_values}}`) and `attachments` (names).
+        (`{name: {level, dims, dtype, n_values}}`), `questions` (`{title: status}`, the pre-specified
+        questions) and `attachments` (names).
     """
     with _Source(Path(path)) as src:
         manifest = _read_manifest(src)
@@ -309,6 +335,7 @@ def peek(path: str | Path) -> dict:
             name: {k: entry[k] for k in ("level", "dims", "dtype", "n_values")}
             for name, entry in manifest["variables"].items()
         },
+        "questions": {title: entry["status"] for title, entry in manifest.get("questions", {}).items()},
         "attachments": list(manifest["attachments"]),
     }
 
@@ -323,8 +350,8 @@ def load(path: str | Path, variables: list[str] | None = None) -> Study:
 
     variables: list of str, optional
         Load only these variables (definitions and values); by default all of them. The variable that a
-        requested replicate variable replicates is loaded too. Units, identity, protocol and attachments
-        are always loaded.
+        requested replicate variable replicates is loaded too. Units, identity, protocol (with every
+        pre-specified question) and attachments are always loaded.
 
     Returns
     -------
@@ -348,7 +375,8 @@ def load(path: str | Path, variables: list[str] | None = None) -> Study:
 
         study = Study()
         study.info = StudyInfo.from_dict(meta["info"])
-        study.protocol = Protocol.from_dict(meta["protocol"])
+        registrations = [src.read_json(e["file"]) for e in manifest.get("questions", {}).values()]
+        study.protocol = Protocol.from_dict(meta["protocol"], registrations)
 
         for item in meta["levels"]:
             level = Level.from_dict(item)
@@ -371,6 +399,10 @@ def load(path: str | Path, variables: list[str] | None = None) -> Study:
                 study.add(name, df, create_units=False)
         study._values.added_at = {
             n: dt.datetime.fromisoformat(t) for n, t in meta.get("added_at", {}).items() if n in wanted
+        }
+        # Format 1 didn't record it: unknown, never "now".
+        study._values.first_added_at = {
+            n: dt.datetime.fromisoformat(t) for n, t in meta.get("first_added_at", {}).items() if n in wanted
         }
 
         for name, entry in manifest["attachments"].items():

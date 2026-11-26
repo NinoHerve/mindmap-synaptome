@@ -523,3 +523,15 @@ def describe_notes(result: DescribeResult) -> list[str]:
     if method.get("scale") == "ordinal":
         return ["Ordinal values: medians and quartiles only (linear interpolation)."]
     return [f"SD with n {MINUS} 1; quartiles by linear interpolation."]
+
+
+def timing_note(timing: Mapping) -> str:
+    """`"Pre-specified (primary) on 2026-11-26, before data."`, or `"Not pre-specified."`."""
+    label = timing["timing"]
+    if label == "not pre-specified":
+        return "Not pre-specified."
+    day = str(timing.get("registered_at") or "")[:10]
+    status = f" ({timing['status']})" if timing.get("status") else ""
+    if label == "unknown":
+        return f"Pre-specified{status} on {day}; when the data arrived is unknown."
+    return f"Pre-specified{status} on {day}, {label}."

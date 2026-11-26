@@ -16,6 +16,7 @@ from .cluster import ClusterResult
 from .normality import NormalityResult
 from .omnibus import OmnibusResult
 from .pairwise import PairwiseResult
+from .timing import timing
 
 if TYPE_CHECKING:
     from ..questions import Question
@@ -42,6 +43,7 @@ def wrap(cls: type[Result], question: Question, table, method, extras, start: fl
         time.perf_counter() - start,
         question=question,
         extras=extras,
+        timing=timing(question),
     )
 
 

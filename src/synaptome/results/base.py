@@ -70,6 +70,10 @@ class Result:
         Software versions.
     elapsed: float
         Compute time, in seconds.
+    timing: dict | None
+        Whether the question was registered in the protocol before its data arrived (`"before data"`,
+        `"after data"`, `"not pre-specified"`, `"unknown"`), with the times compared; see
+        `results.timing.timing`. None for results saved before it was recorded.
     """
 
     kind: ClassVar[str] = "result"
@@ -85,6 +89,7 @@ class Result:
         elapsed: float,
         question: Question | None = None,
         extras: Mapping[str, pd.DataFrame] | None = None,
+        timing: Mapping | None = None,
     ) -> None:
         self._spec = dict(question_spec)
         self._method = dict(method)
@@ -95,6 +100,7 @@ class Result:
         self._elapsed = float(elapsed)
         self._question = question
         self._extras = {k: v.reset_index(drop=True) for k, v in (extras or {}).items()}
+        self._timing = None if timing is None else dict(timing)
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
@@ -143,13 +149,18 @@ class Result:
     def elapsed(self) -> float:
         return self._elapsed
 
+    @property
+    def timing(self) -> dict | None:
+        return None if self._timing is None else dict(self._timing)
+
     def _describe_method(self) -> str:
         return ", ".join(f"{k}={v}" for k, v in self._method.items() if v is not None)
 
     def __repr__(self) -> str:
         with pd.option_context("display.width", 110, "display.max_columns", 20):
             table = self._table.to_string(index=False)
-        return f"{type(self).__name__}: {self.title}\n  {self._describe_method()}\n{table}"
+        when = f"\n  timing: {self._timing['timing']}" if self._timing else ""
+        return f"{type(self).__name__}: {self.title}\n  {self._describe_method()}{when}\n{table}"
 
     def _replace(self, table: pd.DataFrame, method: Mapping) -> Result:
         """A copy with another table and method (same question, data key and times)."""
@@ -163,6 +174,7 @@ class Result:
             self._elapsed,
             question=self._question,
             extras=self._extras,
+            timing=self._timing,
         )
 
     # -- formatted tables ---------------------------------------------------------------------
@@ -220,10 +232,10 @@ class Result:
         -------
         str
         """
-        from .format import markdown_table
+        from .format import markdown_table, timing_note
 
         text = markdown_table(self.to_frame(pretty=True, digits=digits, vs=vs))
-        notes = self._notes(vs)
+        notes = [*self._notes(vs), *([timing_note(self._timing)] if self._timing else [])]
         return text + ("\n\n*Note.* " + " ".join(notes) if notes else "")
 
     # -- storage ------------------------------------------------------------------------------
@@ -239,6 +251,7 @@ class Result:
             "versions": self._versions,
             "elapsed": self._elapsed,
             "tables": sorted(self._extras),
+            "timing": self._timing,
         }
 
     def save(self, path: str | Path, overwrite: bool = False) -> Path:
@@ -334,6 +347,7 @@ def load_result(path: str | Path, study: Study | None = None) -> Result:
         meta["elapsed"],
         question=question,
         extras=extras,
+        timing=meta.get("timing"),
     )
 
 

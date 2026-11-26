@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import pandas as pd
 
 from .._utils import is_arraylike, json_safe
+from ..study.protocol import QUESTION_STATUSES
 from ..study.reduce import parse_reduce
 from .design import Design
 from .fingerprint import data_key
@@ -22,7 +23,7 @@ if TYPE_CHECKING:
 
 __all__ = ["STATUSES", "Question", "question_from_dict"]
 
-STATUSES = ("primary", "secondary", "exploratory")
+STATUSES = QUESTION_STATUSES
 _KINDS: dict[str, type[Question]] = {}
 
 

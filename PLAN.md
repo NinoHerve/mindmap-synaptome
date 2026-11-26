@@ -196,9 +196,11 @@ Step 12 was split on 2026-11-26 (DESIGN §14): 12a carries the manuscript's P0.
 ### 13. Protocol and storage of questions
 Time-sensitive (TODO.md P3): the manuscript's "before data" timing needs this before its metrics run.
 It depends only on step 10, so it may move ahead of 11–12.
-- [ ] `protocol.add_question(q, status=...)`, `protocol.questions[title]` rebuilt on the study
-- [ ] `.syn`: `questions/<title>.json`; format version bump; round-trip tests
-- [ ] Timing report on results (`before data` / `after data`)
+- [x] `protocol.add_question(q, status=...)`, `protocol.questions[title]` rebuilt on the study; logged
+      amendments (`replace=True` / `remove_question`, with a reason)
+- [x] `.syn`: `questions/<title>.json`; format version bump (2); round-trip tests
+- [x] Timing report on results (`before data` / `after data` / `not pre-specified` / `unknown`), from the
+      registration time and a new per-variable `first_added_at`
 - **Tests:** questions survive save/load and give the same `data_key`; duplicate titles raise; older
   format still loads; timing "before data" when the question precedes the values, "after data" otherwise.
 - **Tutorial:** create `12_preregistration`; extend `05_save_and_share`.
