@@ -48,6 +48,21 @@ Documentation = "https://ninoherve.github.io/mindmap-synaptome/"
 [tool.hatch.version]
 path = "src/synaptome/__init__.py"
 
+[tool.hatch.build.targets.sdist]
+# what a user needs to build, test and read the package; planning files stay on GitHub
+include = [
+    "src",
+    "tests",
+    "tutorials",
+    "docs",
+    "mkdocs.yml",
+    "README.md",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "ARCHITECTURE.md",
+    "LICENSE",
+]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/synaptome"]
 

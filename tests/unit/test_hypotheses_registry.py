@@ -1,3 +1,5 @@
+import dataclasses
+
 import numpy as np
 import pytest
 
@@ -19,6 +21,12 @@ ENGINE = {
     "ttest": lambda: engine.independent_test(X, Y, "ttest", alternative="greater", offset=0.2),
     "welch": lambda: engine.independent_test(X, Y, "welch", alternative="greater", offset=0.2),
 }
+
+
+def same(a, b):
+    """Field-by-field equality with NaN equal to NaN (Python 3.13 dataclass `==` says nan != nan)."""
+    fa, fb = dataclasses.astuple(a), dataclasses.astuple(b)
+    return type(a) is type(b) and all(x == y or (x != x and y != y) for x, y in zip(fa, fb, strict=True))
 
 
 @pytest.mark.parametrize("name", sorted(ENGINE))
@@ -81,9 +89,9 @@ def test_omnibus_cluster_and_normality_functions_are_the_engine():
     assert get("rm_anova").function(wide) == engine.omnibus_paired(wide, "rm_anova")
     assert get("kruskal").function([X, Y]) == engine.omnibus_independent([X, Y], "kruskal")
     assert get("anova").function([X, Y]) == engine.omnibus_independent([X, Y], "anova")
-    assert get("shapiro").function(X) == engine.normality(X, "shapiro")
+    assert same(get("shapiro").function(X), engine.normality(X, "shapiro"))
     big = RNG.normal(0.0, 1.0, 40)  # normaltest warns below 20 values
-    assert get("normaltest").function(big) == engine.normality(big, "normaltest")
+    assert same(get("normaltest").function(big), engine.normality(big, "normaltest"))
     assert get("cluster_permutation").function is engine.cluster_permutation
     assert get("friedman").min_groups == 3 and get("rm_anova").min_groups == 2
     assert get("shapiro").correction == "none" and get("cluster_permutation").correction == "holm"

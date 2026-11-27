@@ -64,3 +64,16 @@ and the tutorials are executed at build. Record non-obvious decisions in `DESIGN
 
 Keep a pull request to one topic, with tests, tutorial and docs updates, a green CI and an entry under
 `[Unreleased]` in `CHANGELOG.md`.
+
+## Releasing
+
+The version lives in one place, `__version__` in `src/synaptome/__init__.py` (the package build reads it from
+there). To release:
+
+1. Set `__version__` to the new version (for example `0.1.0`) and turn `[Unreleased]` in `CHANGELOG.md` into
+   that version with the date; commit on `main`.
+2. Tag and push: `git tag v0.1.0 && git push origin v0.1.0`.
+
+The `publish` workflow builds the package, refuses a tag that doesn't match `__version__`, tests the built
+wheel, uploads to TestPyPI, then to PyPI. Running it by hand from the Actions tab stops after TestPyPI (a dry
+run). Afterwards set `__version__` to the next development version (for example `0.2.0.dev0`).

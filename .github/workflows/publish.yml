@@ -1,0 +1,76 @@
+name: publish
+
+# Pushing a tag vX.Y.Z publishes to TestPyPI, then PyPI.
+# Running the workflow by hand (Actions tab) publishes to TestPyPI only: a dry run.
+# Uploads use trusted publishing: no token is stored here, PyPI trusts this workflow and
+# the environments `testpypi` and `pypi` (set up once on GitHub and on each index).
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+
+      - name: Build sdist and wheel
+        run: |
+          uv build
+          uvx twine check --strict dist/*
+
+      - name: Check that the tag matches the package version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version=$(python -c "import re; print(re.search(r'__version__ = \"(.+)\"', open('src/synaptome/__init__.py').read())[1])")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match __version__ $version: set __version__ in src/synaptome/__init__.py, or tag v$version"
+            exit 1
+          fi
+
+      # the wheel users get, tested outside the source tree
+      - name: Install the wheel and run the tests
+        run: |
+          uv venv /tmp/wheel-env
+          uv pip install --python /tmp/wheel-env "$(ls dist/*.whl)[dev]"
+          /tmp/wheel-env/bin/python -m pytest -q
+          /tmp/wheel-env/bin/python -c "import synaptome; print(synaptome.__file__)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  testpypi:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: testpypi
+    permissions:
+      id-token: write # trusted publishing
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          skip-existing: true # a dry run may already have uploaded this version
+
+  pypi:
+    needs: testpypi
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

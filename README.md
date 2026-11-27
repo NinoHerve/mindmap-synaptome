@@ -56,7 +56,7 @@ study.compare("weight", by="group", reduce={"week": "slope"}).test("welch").plot
 ## Learn more
 
 - [Documentation](https://ninoherve.github.io/mindmap-synaptome/): concepts, tutorials, API reference.
-- [Tutorials](tutorials/README.md): runnable notebooks, from setup to pre-registration and plotting.
-- [Changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md).
+- [Tutorials](https://github.com/NinoHerve/mindmap-synaptome/blob/main/tutorials/README.md): runnable notebooks, from setup to pre-registration and plotting.
+- [Changelog](https://github.com/NinoHerve/mindmap-synaptome/blob/main/CHANGELOG.md), [contributing](https://github.com/NinoHerve/mindmap-synaptome/blob/main/CONTRIBUTING.md).
 
-mindmap-synaptome is released under the [MIT license](LICENSE).
+mindmap-synaptome is released under the [MIT license](https://github.com/NinoHerve/mindmap-synaptome/blob/main/LICENSE).
