@@ -8,7 +8,7 @@ from .io import load, peek
 from .results import correct, load_result
 from .study import InferenceNotice, Study, concat
 
-__version__ = "0.1.0.dev0"
+__version__ = "0.1.0"
 
 
 def __getattr__(name: str):
